@@ -43,6 +43,7 @@ declare const optionalNumber: SyncOptional<number>;
 declare const asyncNumber: AsyncOptional<number>;
 declare const eitherNumber: Optional<number>;
 declare const optionalText: SyncOptional<string>;
+declare const branches: SyncOptional<number> | SyncOptional<string>;
 declare const asyncText: AsyncOptional<string>;
 declare const promiseText: Promise<SyncOptional<string>>;
 declare const loadAsync: (value: number) => AsyncOptional<string>;
@@ -589,6 +590,21 @@ function wrapped<T>(value: T): SyncOptional<T> {
 function present<T>(value: T | null | undefined): SyncOptional<T> {
   return from(value);
 }
+
+describe('a union of Optionals from several branches', () => {
+  it('map and filter combine the branches', () => {
+    expectTypeOf(branches.map((value) => value)).toEqualTypeOf<SyncOptional<number | string>>();
+    expectTypeOf(branches.filter((value) => value !== 0)).toEqualTypeOf<SyncOptional<number | string>>();
+  });
+
+  it('toAsync combines the branches', () => {
+    expectTypeOf(branches.toAsync()).toEqualTypeOf<AsyncOptional<number | string>>();
+  });
+
+  it('terminal methods combine the branches', () => {
+    expectTypeOf(branches.toUndefined()).toEqualTypeOf<number | string | undefined>();
+  });
+});
 
 describe('generic code', () => {
   it('keeps a type parameter through the methods', () => {

@@ -13,6 +13,7 @@ import * as Optional from '#lonad/optional/optional';
 import {
   from,
   none,
+  type Optional as OptionalEither,
   type SyncOptional,
   type OptionalJSON,
   type OptionalLike,
@@ -38,6 +39,8 @@ declare const optionalRecord: Record<string, SyncOptional<number>>;
 declare const optionalJSON: OptionalJSON<number>;
 declare const anything: unknown;
 declare const optionalOrText: SyncOptional<number> | string;
+declare const eitherNumbers: readonly OptionalEither<number>[];
+declare const asyncNumbers: readonly AsyncOptional<number>[];
 
 describe('Optional statics', () => {
   it('exposes the same constructors as the core', () => {
@@ -189,6 +192,11 @@ describe('Optional.values', () => {
       optionalNumber,
       asyncNumber,
     ])).toEqualTypeOf<Promise<number[]>>();
+  });
+
+  it('gives an array or a promise of one for an array that might hold pending members', () => {
+    expectTypeOf(Optional.values(eitherNumbers)).toEqualTypeOf<number[] | Promise<number[]>>();
+    expectTypeOf(Optional.values(asyncNumbers)).toEqualTypeOf<number[] | Promise<number[]>>();
   });
 });
 

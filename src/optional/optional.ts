@@ -15,6 +15,7 @@ import type {
   CollectionMode,
   IfAny,
   ModeValue,
+  PlainCollectionMode,
 } from '#lonad/internal/type-utils';
 import {
   type AsyncOptional,
@@ -150,7 +151,7 @@ export function first(optionals: readonly OptionalLike[]): unknown {
  * @example
  * Optional.values(ids.map((id) => from(cache.get(id)))); // Value[]
  */
-export function values<const Optionals extends readonly OptionalLike[]>(optionals: Optionals): ModeValue<ValueOf<Optionals[number]>[], CollectionMode<Optionals[number]>>;
+export function values<const Optionals extends readonly OptionalLike[]>(optionals: Optionals): ModeValue<ValueOf<Optionals[number]>[], PlainCollectionMode<Optionals>>;
 export function values(optionals: readonly OptionalLike[]): unknown {
   return combineMembers(optionals, expectOptional, (settled) => settled.flatMap((optional) => [...optional]));
 }

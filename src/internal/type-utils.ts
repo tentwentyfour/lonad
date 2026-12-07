@@ -38,6 +38,24 @@ export type CollectionMode<Members> = IsAsync<Members> extends true
   ? PromiseLike<unknown>
   : undefined;
 
+export type PlainCollectionMode<Members extends readonly unknown[]> = IsAsync<Members[number]> extends false
+  ? undefined
+  : number extends Members['length']
+    ? undefined | PromiseLike<unknown>
+    : true extends HasAsyncMember<Members>
+      ? PromiseLike<unknown>
+      : undefined | PromiseLike<unknown>;
+
+type HasAsyncMember<Members extends readonly unknown[]> = {
+  [Index in keyof Members]: IsDefinitelyAsync<Members[Index]>;
+}[number];
+
+type IsDefinitelyAsync<T> = IsAsync<T> extends true
+  ? [Exclude<T, PromiseLike<unknown>>] extends [never]
+    ? true
+    : false
+  : false;
+
 export type ModeValue<V, This> = This extends PromiseLike<unknown>
   ? Promise<Awaited<V>>
   : V;

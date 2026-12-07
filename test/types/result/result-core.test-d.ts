@@ -57,6 +57,8 @@ declare const anyValue: ReturnType<typeof JSON.parse>;
 declare const returnAny: () => ReturnType<typeof JSON.parse>;
 declare const returnAnyAsync: () => Promise<ReturnType<typeof JSON.parse>>;
 declare const loadNumber: (value: number) => Promise<number>;
+declare const branches: SyncResult<number, never> | SyncResult<never, 'negative'>;
+declare const threeBranches: SyncResult<number, never> | SyncResult<never, 'a'> | SyncResult<never, 'b'>;
 
 function isNotFound(error: NotFoundError | TimeoutError): error is NotFoundError {
   return error.kind === 'not-found';
@@ -433,6 +435,25 @@ describe('constructors', () => {
   it('keeps literal types out of the value', () => {
     expectTypeOf(ok('text')).toEqualTypeOf<SyncResult<string, never>>();
   });
+
+  it('ok takes the error type as a second type argument', () => {
+    expectTypeOf(ok<number, 'missing'>(1)).toEqualTypeOf<SyncResult<number, 'missing'>>();
+  });
+
+  it('ok does not take its error type from where it is used', () => {
+    expectTypeOf(ok('text').flatMap(() => ok(1))).toEqualTypeOf<SyncResult<number, never>>();
+  });
+
+  it('ok with an error type can seed a reduce', () => {
+    const total = [
+      1,
+      2,
+    ].reduce((sum, value) => sum.flatMap((current) => value > 0
+      ? ok(current + value)
+      : err('negative')), ok<number, 'negative'>(0));
+
+    expectTypeOf(total).toEqualTypeOf<SyncResult<number, 'negative'>>();
+  });
 });
 
 describe('OkOf and ErrOf', () => {
@@ -766,6 +787,34 @@ function wrapped<T>(value: T): SyncResult<T, string> {
 function failed<E>(error: E): SyncResult<number, E> {
   return err(error);
 }
+
+describe('a union of Results from several branches', () => {
+  it('map, mapErr and flatMap combine the branches', () => {
+    expectTypeOf(branches.map((value) => value + 1)).toEqualTypeOf<SyncResult<number, 'negative'>>();
+    expectTypeOf(branches.mapErr((error) => error.length)).toEqualTypeOf<SyncResult<number, number>>();
+    expectTypeOf(branches.flatMap((value) => ok(String(value)))).toEqualTypeOf<SyncResult<string, 'negative'>>();
+  });
+
+  it('filter and recoverIf combine the branches', () => {
+    const handled = branches
+      .filter((value) => value > 0, () => 'zero' as const)
+      .recoverIf((error) => error === 'zero', () => 0);
+
+    expectTypeOf(handled).toEqualTypeOf<SyncResult<number, 'negative'>>();
+  });
+
+  it('toAsync combines the branches', () => {
+    expectTypeOf(branches.toAsync()).toEqualTypeOf<AsyncResult<number, 'negative'>>();
+  });
+
+  it('combines three branches', () => {
+    expectTypeOf(threeBranches.map((value) => value)).toEqualTypeOf<SyncResult<number, 'a' | 'b'>>();
+  });
+
+  it('terminal methods combine the branches', () => {
+    expectTypeOf(branches.unwrapOr(null)).toEqualTypeOf<number | null>();
+  });
+});
 
 describe('generic code', () => {
   it('keeps a type parameter through the value methods', () => {

@@ -39,6 +39,7 @@ declare const promisedText: Promise<SyncResult<string, 'promised'>>;
 declare const numbers: readonly SyncResult<number, 'x'>[];
 declare const asyncNumbers: readonly AsyncResult<number, 'x'>[];
 declare const mixedNumbers: readonly (SyncResult<number, 'x'> | AsyncResult<number, 'y'>)[];
+declare const eitherNumbers: readonly ResultEither<number, 'x'>[];
 declare const anything: unknown;
 declare const resultOrText: SyncResult<number, 'x'> | string;
 declare const record: Readonly<Record<string, SyncResult<number, 'x'>>>;
@@ -251,7 +252,12 @@ describe('Result.partition', () => {
       coreOk(1),
       asyncNumber,
     ])).toEqualTypeOf<Promise<ResultPartition<number, 'late'>>>();
-    expectTypeOf(Result.partition(mixedNumbers)).toEqualTypeOf<Promise<ResultPartition<number, 'x' | 'y'>>>();
+  });
+
+  it('gives a ResultPartition or a promise of one for an array that might hold pending members', () => {
+    expectTypeOf(Result.partition(eitherNumbers)).toEqualTypeOf<ResultPartition<number, 'x'> | Promise<ResultPartition<number, 'x'>>>();
+    expectTypeOf(Result.partition(mixedNumbers)).toEqualTypeOf<ResultPartition<number, 'x' | 'y'> | Promise<ResultPartition<number, 'x' | 'y'>>>();
+    expectTypeOf(Result.partition(asyncNumbers)).toEqualTypeOf<ResultPartition<number, 'x'> | Promise<ResultPartition<number, 'x'>>>();
   });
 
   it('has lists of values, errors and unknown causes', () => {

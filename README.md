@@ -138,6 +138,17 @@ const failure = err('not found'); // SyncResult<never, 'not found'>
 const parsed = Result.try(() => JSON.parse('{"a":1}')); // SyncResult<unknown, never>
 ```
 
+If you need the error type before there is an error, for example for a variable you assign later or the start value of a `reduce`, you can pass it to `ok` as the second type argument:
+
+```ts
+import { err, ok } from 'lonad';
+
+const total = [1, 2, 3].reduce(
+  (sum, value) => sum.flatMap((current) => value > 0 ? ok(current + value) : err('negative')),
+  ok<number, 'negative'>(0),
+); // SyncResult<number, 'negative'>
+```
+
 ### Creating a Result
 
 | Static | Returns |

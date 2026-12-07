@@ -22,6 +22,8 @@ This version is a complete rewrite, with breaking changes throughout. [MIGRATION
 - Result methods accept Optionals, where `None` becomes an `Err` with a `NoneError`. Optional methods accept Results, where an `Err` or a `Defect` becomes `None`.
 - `UnwrapError`, `NoneError` and `isNoneError`.
 - Named exports for `ok`, `err`, `some`, `none` and `from`.
+- `ok` takes the error type as an optional second type argument: `ok<number, 'not found'>(1)`.
+- A function that returns `ok` in one branch and `err` in another doesn't need a return type: you can chain on what it returns, and the branches are combined into one Result.
 
 ### Changed
 

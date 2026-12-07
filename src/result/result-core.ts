@@ -174,7 +174,7 @@ export abstract class ResultCore<T, E> {
    * @param predicate - Called with the value of an `Ok`.
    * @returns `true` for an `Ok` whose value satisfies the predicate.
    */
-  isOkAnd<This>(this: This, predicate: (value: T) => boolean): ModeValue<boolean, This>;
+  isOkAnd<This>(this: This, predicate: (value: OkOf<This>) => boolean): ModeValue<boolean, This>;
   isOkAnd(predicate: (value: T) => boolean): unknown {
     return this.isOk() && predicate(this.value);
   }
@@ -185,7 +185,7 @@ export abstract class ResultCore<T, E> {
    * @param predicate - Called with the error of an `Err`.
    * @returns `true` for an `Err` whose error satisfies the predicate.
    */
-  isErrAnd<This>(this: This, predicate: (error: E) => boolean): ModeValue<boolean, This>;
+  isErrAnd<This>(this: This, predicate: (error: ErrOf<This>) => boolean): ModeValue<boolean, This>;
   isErrAnd(predicate: (error: E) => boolean): unknown {
     return this.isErr() && predicate(this.error);
   }
@@ -199,9 +199,9 @@ export abstract class ResultCore<T, E> {
    * ok(2).map((value) => value * 2); // SyncResult<number, never>
    * ok(2).map(async (value) => value * 2); // AsyncResult<number, never>
    */
-  map<This, U>(this: This, transform: (value: T) => U & AnyOnly<Awaited<U>>): LiftResult<U, AnyToUnknown<Awaited<U>>, E, This>;
-  map<This, U>(this: This, transform: (value: T) => U & AsyncOnly<U>): LiftResult<U, Awaited<U>, E, This>;
-  map<This, U>(this: This, transform: (value: T) => U): ModeResult<U, E, This>;
+  map<This, U>(this: This, transform: (value: OkOf<This>) => U & AnyOnly<Awaited<U>>): LiftResult<U, AnyToUnknown<Awaited<U>>, ErrOf<This>, This>;
+  map<This, U>(this: This, transform: (value: OkOf<This>) => U & AsyncOnly<U>): LiftResult<U, Awaited<U>, ErrOf<This>, This>;
+  map<This, U>(this: This, transform: (value: OkOf<This>) => U): ModeResult<U, ErrOf<This>, This>;
   map(transform: (value: T) => unknown): unknown {
     if (!this.isOk()) {
       return skip(this, [transform], settlePending);
@@ -218,9 +218,9 @@ export abstract class ResultCore<T, E> {
    * @param transform - Called with the error of an `Err`. A promise makes the chain async.
    * @returns An `Err` of the transformed error; a `Defect` when the callback throws or its promise rejects.
    */
-  mapErr<This, const F>(this: This, transform: (error: E) => F & AnyOnly<Awaited<F>>): LiftResult<F, T, AnyToUnknown<Awaited<F>>, This>;
-  mapErr<This, const F>(this: This, transform: (error: E) => F & AsyncOnly<F>): LiftResult<F, T, Awaited<F>, This>;
-  mapErr<This, const F>(this: This, transform: (error: E) => F): ModeResult<T, F, This>;
+  mapErr<This, const F>(this: This, transform: (error: ErrOf<This>) => F & AnyOnly<Awaited<F>>): LiftResult<F, OkOf<This>, AnyToUnknown<Awaited<F>>, This>;
+  mapErr<This, const F>(this: This, transform: (error: ErrOf<This>) => F & AsyncOnly<F>): LiftResult<F, OkOf<This>, Awaited<F>, This>;
+  mapErr<This, const F>(this: This, transform: (error: ErrOf<This>) => F): ModeResult<OkOf<This>, F, This>;
   mapErr(transform: (error: E) => unknown): unknown {
     if (!this.isErr()) {
       return skip(this, [transform], settlePending);
@@ -242,10 +242,10 @@ export abstract class ResultCore<T, E> {
    * ok('42').flatMap(fetchUser); // AsyncResult<User, NotFound>
    * ok(id).flatMap(fetchUser, () => Response.notFound()); // AsyncResult<User, Response>
    */
-  flatMap<This, R extends ResultLike>(this: This, transform: (value: T) => R): LiftResult<R, OkOf<R>, E | ErrOf<R>, This>;
-  flatMap<This, R extends ResultLike, const F>(this: This, transform: (value: T) => R, mapError: (error: ErrOf<R>) => F & AnyOnly<Awaited<F>>): LiftResult<R | F, OkOf<R>, E | AnyToUnknown<Awaited<F>>, This>;
-  flatMap<This, R extends ResultLike, const F>(this: This, transform: (value: T) => R, mapError: (error: ErrOf<R>) => F & AsyncOnly<F>): LiftResult<R | F, OkOf<R>, E | Awaited<F>, This>;
-  flatMap<This, R extends ResultLike, const F>(this: This, transform: (value: T) => R, mapError: (error: ErrOf<R>) => F): LiftResult<R, OkOf<R>, E | F, This>;
+  flatMap<This, R extends ResultLike>(this: This, transform: (value: OkOf<This>) => R): LiftResult<R, OkOf<R>, ErrOf<This> | ErrOf<R>, This>;
+  flatMap<This, R extends ResultLike, const F>(this: This, transform: (value: OkOf<This>) => R, mapError: (error: ErrOf<R>) => F & AnyOnly<Awaited<F>>): LiftResult<R | F, OkOf<R>, ErrOf<This> | AnyToUnknown<Awaited<F>>, This>;
+  flatMap<This, R extends ResultLike, const F>(this: This, transform: (value: OkOf<This>) => R, mapError: (error: ErrOf<R>) => F & AsyncOnly<F>): LiftResult<R | F, OkOf<R>, ErrOf<This> | Awaited<F>, This>;
+  flatMap<This, R extends ResultLike, const F>(this: This, transform: (value: OkOf<This>) => R, mapError: (error: ErrOf<R>) => F): LiftResult<R, OkOf<R>, ErrOf<This> | F, This>;
   flatMap(transform: (value: T) => unknown, mapError?: (error: unknown) => unknown): unknown {
     if (!this.isOk()) {
       return skip(this, [
@@ -271,10 +271,10 @@ export abstract class ResultCore<T, E> {
    * @example
    * ok(age).filter((value) => value >= ADULT_AGE, () => new TooYoung());
    */
-  filter<This, S extends T, const F>(this: This, predicate: (value: T) => value is S, onReject: (value: T) => F & AnyOnly<F>): ModeResult<S, E | AnyToUnknown<F>, This>;
-  filter<This, S extends T, const F>(this: This, predicate: (value: T) => value is S, onReject: (value: T) => F): ModeResult<S, E | F, This>;
-  filter<This, P extends boolean | PromiseLike<boolean>, const F>(this: This, predicate: (value: T) => P, onReject: (value: T) => F & AnyOnly<F>): LiftResult<P, T, E | AnyToUnknown<F>, This>;
-  filter<This, P extends boolean | PromiseLike<boolean>, const F>(this: This, predicate: (value: T) => P, onReject: (value: T) => F): LiftResult<P, T, E | F, This>;
+  filter<This, S extends OkOf<This>, const F>(this: This, predicate: (value: OkOf<This>) => value is S, onReject: (value: OkOf<This>) => F & AnyOnly<F>): ModeResult<S, ErrOf<This> | AnyToUnknown<F>, This>;
+  filter<This, S extends OkOf<This>, const F>(this: This, predicate: (value: OkOf<This>) => value is S, onReject: (value: OkOf<This>) => F): ModeResult<S, ErrOf<This> | F, This>;
+  filter<This, P extends boolean | PromiseLike<boolean>, const F>(this: This, predicate: (value: OkOf<This>) => P, onReject: (value: OkOf<This>) => F & AnyOnly<F>): LiftResult<P, OkOf<This>, ErrOf<This> | AnyToUnknown<F>, This>;
+  filter<This, P extends boolean | PromiseLike<boolean>, const F>(this: This, predicate: (value: OkOf<This>) => P, onReject: (value: OkOf<This>) => F): LiftResult<P, OkOf<This>, ErrOf<This> | F, This>;
   filter<F>(predicate: (value: T) => unknown, onReject: (value: T) => F): unknown {
     if (!this.isOk()) {
       return skip(this, [predicate], settlePending);
@@ -297,10 +297,10 @@ export abstract class ResultCore<T, E> {
    * ok(timetable).reject((found) => found.locked, () => new Locked()); // SyncResult<Timetable, Locked>
    * ok(input).reject(isNull, () => new Missing()); // SyncResult<Exclude<typeof input, null>, Missing>
    */
-  reject<This, S extends T, const F>(this: This, predicate: (value: T) => value is S, onReject: (value: S) => F & AnyOnly<F>): ModeResult<Exclude<T, S>, E | AnyToUnknown<F>, This>;
-  reject<This, S extends T, const F>(this: This, predicate: (value: T) => value is S, onReject: (value: S) => F): ModeResult<Exclude<T, S>, E | F, This>;
-  reject<This, P extends boolean | PromiseLike<boolean>, const F>(this: This, predicate: (value: T) => P, onReject: (value: T) => F & AnyOnly<F>): LiftResult<P, T, E | AnyToUnknown<F>, This>;
-  reject<This, P extends boolean | PromiseLike<boolean>, const F>(this: This, predicate: (value: T) => P, onReject: (value: T) => F): LiftResult<P, T, E | F, This>;
+  reject<This, S extends OkOf<This>, const F>(this: This, predicate: (value: OkOf<This>) => value is S, onReject: (value: S) => F & AnyOnly<F>): ModeResult<Exclude<OkOf<This>, S>, ErrOf<This> | AnyToUnknown<F>, This>;
+  reject<This, S extends OkOf<This>, const F>(this: This, predicate: (value: OkOf<This>) => value is S, onReject: (value: S) => F): ModeResult<Exclude<OkOf<This>, S>, ErrOf<This> | F, This>;
+  reject<This, P extends boolean | PromiseLike<boolean>, const F>(this: This, predicate: (value: OkOf<This>) => P, onReject: (value: OkOf<This>) => F & AnyOnly<F>): LiftResult<P, OkOf<This>, ErrOf<This> | AnyToUnknown<F>, This>;
+  reject<This, P extends boolean | PromiseLike<boolean>, const F>(this: This, predicate: (value: OkOf<This>) => P, onReject: (value: OkOf<This>) => F): LiftResult<P, OkOf<This>, ErrOf<This> | F, This>;
   reject(predicate: (value: T) => unknown, onReject: (value: T) => unknown): unknown {
     if (!this.isOk()) {
       return skip(this, [predicate], settlePending);
@@ -319,8 +319,8 @@ export abstract class ResultCore<T, E> {
    * @param effect - Called with the value of an `Ok`. A promise makes the chain async, and is awaited before the chain continues.
    * @returns The same Result; a `Defect` when the callback throws or its promise rejects.
    */
-  tap<This, U>(this: This, effect: (value: T) => U & AsyncOnly<U>): LiftResult<U, T, E, This>;
-  tap<This>(this: This, effect: (value: T) => unknown): ModeResult<T, E, This>;
+  tap<This, U>(this: This, effect: (value: OkOf<This>) => U & AsyncOnly<U>): LiftResult<U, OkOf<This>, ErrOf<This>, This>;
+  tap<This>(this: This, effect: (value: OkOf<This>) => unknown): ModeResult<OkOf<This>, ErrOf<This>, This>;
   tap(effect: (value: T) => unknown): unknown {
     if (!this.isOk()) {
       return skip(this, [effect], settlePending);
@@ -337,8 +337,8 @@ export abstract class ResultCore<T, E> {
    * @param effect - Called with the error of an `Err`. A promise makes the chain async, and is awaited before the chain continues.
    * @returns The same Result; a `Defect` when the callback throws or its promise rejects.
    */
-  tapErr<This, U>(this: This, effect: (error: E) => U & AsyncOnly<U>): LiftResult<U, T, E, This>;
-  tapErr<This>(this: This, effect: (error: E) => unknown): ModeResult<T, E, This>;
+  tapErr<This, U>(this: This, effect: (error: ErrOf<This>) => U & AsyncOnly<U>): LiftResult<U, OkOf<This>, ErrOf<This>, This>;
+  tapErr<This>(this: This, effect: (error: ErrOf<This>) => unknown): ModeResult<OkOf<This>, ErrOf<This>, This>;
   tapErr(effect: (error: E) => unknown): unknown {
     if (!this.isErr()) {
       return skip(this, [effect], settlePending);
@@ -355,8 +355,8 @@ export abstract class ResultCore<T, E> {
    * @param effect - Called with the cause of a `Defect`. A promise makes the chain async, and is awaited before the chain continues.
    * @returns The same Result; a `Defect` of the new cause when the callback throws or its promise rejects.
    */
-  tapDefect<This, U>(this: This, effect: (cause: unknown) => U & AsyncOnly<U>): LiftResult<U, T, E, This>;
-  tapDefect<This>(this: This, effect: (cause: unknown) => unknown): ModeResult<T, E, This>;
+  tapDefect<This, U>(this: This, effect: (cause: unknown) => U & AsyncOnly<U>): LiftResult<U, OkOf<This>, ErrOf<This>, This>;
+  tapDefect<This>(this: This, effect: (cause: unknown) => unknown): ModeResult<OkOf<This>, ErrOf<This>, This>;
   tapDefect(effect: (cause: unknown) => unknown): unknown {
     if (!this.isDefect()) {
       return skip(this, [effect], settlePending);
@@ -373,9 +373,9 @@ export abstract class ResultCore<T, E> {
    * @param handler - Called with the error of an `Err`, returns the recovered value. A promise makes the chain async.
    * @returns An `Ok` of the recovered value; a `Defect` when the callback throws or its promise rejects.
    */
-  recover<This, U>(this: This, handler: (error: E) => U & AnyOnly<Awaited<U>>): LiftResult<U, T | AnyToUnknown<Awaited<U>>, never, This>;
-  recover<This, U>(this: This, handler: (error: E) => U & AsyncOnly<U>): LiftResult<U, T | Awaited<U>, never, This>;
-  recover<This, U>(this: This, handler: (error: E) => U): ModeResult<T | U, never, This>;
+  recover<This, U>(this: This, handler: (error: ErrOf<This>) => U & AnyOnly<Awaited<U>>): LiftResult<U, OkOf<This> | AnyToUnknown<Awaited<U>>, never, This>;
+  recover<This, U>(this: This, handler: (error: ErrOf<This>) => U & AsyncOnly<U>): LiftResult<U, OkOf<This> | Awaited<U>, never, This>;
+  recover<This, U>(this: This, handler: (error: ErrOf<This>) => U): ModeResult<OkOf<This> | U, never, This>;
   recover(handler: (error: E) => unknown): unknown {
     if (!this.isErr()) {
       return skip(this, [handler], settlePending);
@@ -395,12 +395,12 @@ export abstract class ResultCore<T, E> {
    * @example
    * fetchUser(id).recoverIf(isNotFound, () => GUEST); // AsyncResult<User, Timeout>
    */
-  recoverIf<This, F extends E, U>(this: This, predicate: (error: E) => error is F, handler: (error: F) => U & AnyOnly<Awaited<U>>): LiftResult<U, T | AnyToUnknown<Awaited<U>>, Exclude<E, F>, This>;
-  recoverIf<This, F extends E, U>(this: This, predicate: (error: E) => error is F, handler: (error: F) => U & AsyncOnly<U>): LiftResult<U, T | Awaited<U>, Exclude<E, F>, This>;
-  recoverIf<This, F extends E, U>(this: This, predicate: (error: E) => error is F, handler: (error: F) => U): ModeResult<T | U, Exclude<E, F>, This>;
-  recoverIf<This, P extends boolean | PromiseLike<boolean>, U>(this: This, predicate: (error: E) => P, handler: (error: E) => U & AnyOnly<Awaited<U>>): LiftResult<P | U, T | AnyToUnknown<Awaited<U>>, E, This>;
-  recoverIf<This, U>(this: This, predicate: (error: E) => boolean | PromiseLike<boolean>, handler: (error: E) => U & AsyncOnly<U>): LiftResult<U, T | Awaited<U>, E, This>;
-  recoverIf<This, P extends boolean | PromiseLike<boolean>, U>(this: This, predicate: (error: E) => P, handler: (error: E) => U): LiftResult<P, T | U, E, This>;
+  recoverIf<This, F extends ErrOf<This>, U>(this: This, predicate: (error: ErrOf<This>) => error is F, handler: (error: F) => U & AnyOnly<Awaited<U>>): LiftResult<U, OkOf<This> | AnyToUnknown<Awaited<U>>, Exclude<ErrOf<This>, F>, This>;
+  recoverIf<This, F extends ErrOf<This>, U>(this: This, predicate: (error: ErrOf<This>) => error is F, handler: (error: F) => U & AsyncOnly<U>): LiftResult<U, OkOf<This> | Awaited<U>, Exclude<ErrOf<This>, F>, This>;
+  recoverIf<This, F extends ErrOf<This>, U>(this: This, predicate: (error: ErrOf<This>) => error is F, handler: (error: F) => U): ModeResult<OkOf<This> | U, Exclude<ErrOf<This>, F>, This>;
+  recoverIf<This, P extends boolean | PromiseLike<boolean>, U>(this: This, predicate: (error: ErrOf<This>) => P, handler: (error: ErrOf<This>) => U & AnyOnly<Awaited<U>>): LiftResult<P | U, OkOf<This> | AnyToUnknown<Awaited<U>>, ErrOf<This>, This>;
+  recoverIf<This, U>(this: This, predicate: (error: ErrOf<This>) => boolean | PromiseLike<boolean>, handler: (error: ErrOf<This>) => U & AsyncOnly<U>): LiftResult<U, OkOf<This> | Awaited<U>, ErrOf<This>, This>;
+  recoverIf<This, P extends boolean | PromiseLike<boolean>, U>(this: This, predicate: (error: ErrOf<This>) => P, handler: (error: ErrOf<This>) => U): LiftResult<P, OkOf<This> | U, ErrOf<This>, This>;
   recoverIf(predicate: (error: E) => boolean, handler: (error: E) => unknown): unknown {
     if (!this.isErr()) {
       return skip(this, [predicate, handler], settlePending);
@@ -419,7 +419,7 @@ export abstract class ResultCore<T, E> {
    * @param handler - Called with the error of an `Err`. Returns a `Result`, an `AsyncResult`, a promise of a `Result`, or an Optional: a `Some` becomes an `Ok`, `None` an `Err` of a `NoneError`.
    * @returns The Result returned by the callback; a `Defect` when the callback throws, its promise rejects or it returns something else than a Result or an Optional.
    */
-  orElse<This, R extends ResultLike>(this: This, handler: (error: E) => R): LiftResult<R, T | OkOf<R>, ErrOf<R>, This>;
+  orElse<This, R extends ResultLike>(this: This, handler: (error: ErrOf<This>) => R): LiftResult<R, OkOf<This> | OkOf<R>, ErrOf<R>, This>;
   orElse(handler: (error: E) => unknown): unknown {
     if (!this.isErr()) {
       return skip(this, [handler], settlePending);
@@ -436,9 +436,9 @@ export abstract class ResultCore<T, E> {
    * @param handler - Called with the cause of a `Defect`, returns the recovered value. A promise makes the chain async.
    * @returns An `Ok` of the recovered value; a `Defect` of the new cause when the callback throws or its promise rejects.
    */
-  recoverDefect<This, U>(this: This, handler: (cause: unknown) => U & AnyOnly<Awaited<U>>): LiftResult<U, AnyToUnknown<Awaited<U>>, E, This>;
-  recoverDefect<This, U>(this: This, handler: (cause: unknown) => U & AsyncOnly<U>): LiftResult<U, T | Awaited<U>, E, This>;
-  recoverDefect<This, U>(this: This, handler: (cause: unknown) => U): ModeResult<T | U, E, This>;
+  recoverDefect<This, U>(this: This, handler: (cause: unknown) => U & AnyOnly<Awaited<U>>): LiftResult<U, AnyToUnknown<Awaited<U>>, ErrOf<This>, This>;
+  recoverDefect<This, U>(this: This, handler: (cause: unknown) => U & AsyncOnly<U>): LiftResult<U, OkOf<This> | Awaited<U>, ErrOf<This>, This>;
+  recoverDefect<This, U>(this: This, handler: (cause: unknown) => U): ModeResult<OkOf<This> | U, ErrOf<This>, This>;
   recoverDefect(handler: (cause: unknown) => unknown): unknown {
     if (!this.isDefect()) {
       return skip(this, [handler], settlePending);
@@ -457,9 +457,9 @@ export abstract class ResultCore<T, E> {
    * @example
    * Result.try(() => JSON.parse(text)).catchDefect((cause) => new MalformedJson(cause));
    */
-  catchDefect<This, const F>(this: This, handler: (cause: unknown) => F & AnyOnly<Awaited<F>>): LiftResult<F, T, E | AnyToUnknown<Awaited<F>>, This>;
-  catchDefect<This, const F>(this: This, handler: (cause: unknown) => F & AsyncOnly<F>): LiftResult<F, T, E | Awaited<F>, This>;
-  catchDefect<This, const F>(this: This, handler: (cause: unknown) => F): ModeResult<T, E | F, This>;
+  catchDefect<This, const F>(this: This, handler: (cause: unknown) => F & AnyOnly<Awaited<F>>): LiftResult<F, OkOf<This>, ErrOf<This> | AnyToUnknown<Awaited<F>>, This>;
+  catchDefect<This, const F>(this: This, handler: (cause: unknown) => F & AsyncOnly<F>): LiftResult<F, OkOf<This>, ErrOf<This> | Awaited<F>, This>;
+  catchDefect<This, const F>(this: This, handler: (cause: unknown) => F): ModeResult<OkOf<This>, ErrOf<This> | F, This>;
   catchDefect(handler: (cause: unknown) => unknown): unknown {
     if (!this.isDefect()) {
       return skip(this, [handler], settlePending);
@@ -478,7 +478,7 @@ export abstract class ResultCore<T, E> {
    * @example
    * ok(1).and(ok('next')); // SyncResult<string, never>
    */
-  and<This, R extends ResultLike>(this: This, other: R): LiftResult<R, OkOf<R>, E | ErrOf<R>, This>;
+  and<This, R extends ResultLike>(this: This, other: R): LiftResult<R, OkOf<R>, ErrOf<This> | ErrOf<R>, This>;
   and(other: unknown): unknown {
     if (!this.isOk()) {
       return skip(this, [other], settlePending);
@@ -495,7 +495,7 @@ export abstract class ResultCore<T, E> {
    * @example
    * ok(user).zip(fetchSettings(user.id)); // AsyncResult<[User, Settings], NotFound>
    */
-  zip<This, R extends ResultLike>(this: This, other: R): LiftResult<R, [T, OkOf<R>], E | ErrOf<R>, This>;
+  zip<This, R extends ResultLike>(this: This, other: R): LiftResult<R, [OkOf<This>, OkOf<R>], ErrOf<This> | ErrOf<R>, This>;
   zip(other: unknown): unknown {
     if (!this.isOk()) {
       return skip(this, [other], settlePending);
@@ -516,7 +516,7 @@ export abstract class ResultCore<T, E> {
    * @throws {UnwrapError} For an `Err`, with the error as `cause`.
    * @throws The original cause for a `Defect`.
    */
-  unwrap<This>(this: This): ModeValue<T, This>;
+  unwrap<This>(this: This): ModeValue<OkOf<This>, This>;
   unwrap(): unknown {
     const variant = this.describe();
 
@@ -540,7 +540,7 @@ export abstract class ResultCore<T, E> {
    * @throws {UnwrapError} For an `Ok`, with the value as `cause`.
    * @throws The original cause for a `Defect`.
    */
-  unwrapErr<This>(this: This): ModeValue<E, This>;
+  unwrapErr<This>(this: This): ModeValue<ErrOf<This>, This>;
   unwrapErr(): unknown {
     const variant = this.describe();
 
@@ -563,7 +563,7 @@ export abstract class ResultCore<T, E> {
    * @param fallback - Returned for an `Err` or a `Defect`.
    * @returns The value of an `Ok`, or the fallback.
    */
-  unwrapOr<This, U>(this: This, fallback: U): ModeValue<T | U, This>;
+  unwrapOr<This, U>(this: This, fallback: U): ModeValue<OkOf<This> | U, This>;
   unwrapOr(fallback: unknown): unknown {
     return this.isOk()
       ? this.value
@@ -576,7 +576,7 @@ export abstract class ResultCore<T, E> {
    * @param computeFallback - Called for an `Err` or a `Defect`, returns the fallback.
    * @returns The value of an `Ok`, or the computed fallback.
    */
-  unwrapOrElse<This, U>(this: This, computeFallback: () => U): ModeValue<T | U, This>;
+  unwrapOrElse<This, U>(this: This, computeFallback: () => U): ModeValue<OkOf<This> | U, This>;
   unwrapOrElse(computeFallback: () => unknown): unknown {
     return this.isOk()
       ? this.value
@@ -589,7 +589,7 @@ export abstract class ResultCore<T, E> {
    * @returns The value or the error.
    * @throws The original cause for a `Defect`.
    */
-  merge<This>(this: This): ModeValue<T | E, This>;
+  merge<This>(this: This): ModeValue<OkOf<This> | ErrOf<This>, This>;
   merge(): unknown {
     const variant = this.describe();
 
@@ -616,7 +616,7 @@ export abstract class ResultCore<T, E> {
    *   defect: () => 'internal error',
    * });
    */
-  match<This, OkReturn, ErrReturn, DefectReturn>(this: This, handlers: ResultMatcher<T, E, OkReturn, ErrReturn, DefectReturn>): ModeValue<OkReturn | ErrReturn | DefectReturn, This>;
+  match<This, OkReturn, ErrReturn, DefectReturn>(this: This, handlers: ResultMatcher<OkOf<This>, ErrOf<This>, OkReturn, ErrReturn, DefectReturn>): ModeValue<OkReturn | ErrReturn | DefectReturn, This>;
   match(handlers: ResultMatcher<T, E, unknown, unknown, unknown>): unknown {
     const variant = this.describe();
 
@@ -680,7 +680,7 @@ export abstract class ResultCore<T, E> {
    *
    * @returns An AsyncResult of the same Result.
    */
-  toAsync(): AsyncResult<T, E>;
+  toAsync<This>(this: This): AsyncResult<OkOf<This>, ErrOf<This>>;
   toAsync(): unknown {
     return settlePending(Promise.resolve(this));
   }
@@ -807,11 +807,16 @@ delegateResultMethods(settlePending);
  * Creates a successful Result.
  *
  * @param value - The value.
- * @returns An `Ok` of the value.
+ * @returns An `Ok` of the value. Its error type is `never`, unless you pass one as the second type argument.
  * @note A value typed `any` gives a `SyncResult<unknown, never>`, so that reading it needs narrowing.
+ * @example
+ * ```ts
+ * ok(1); // SyncResult<number, never>
+ * ok<number, 'not found'>(1); // SyncResult<number, 'not found'>
+ * ```
  */
-export function ok<T>(value: T & AnyOnly<T>): SyncResult<AnyToUnknown<T>, never>;
-export function ok<T>(value: T): SyncResult<T, never>;
+export function ok<T, E = never>(value: T & AnyOnly<T>): SyncResult<AnyToUnknown<T>, NoInfer<E>>;
+export function ok<T, E = never>(value: T): SyncResult<T, NoInfer<E>>;
 export function ok(value: unknown): UnknownResult {
   const result = new Ok(value);
 

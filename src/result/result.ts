@@ -18,6 +18,7 @@ import type {
   CollectionMode,
   IfAny,
   ModeValue,
+  PlainCollectionMode,
 } from '#lonad/internal/type-utils';
 import type {
   OptionalOnly,
@@ -227,7 +228,7 @@ export function any(results: ResultCollection): unknown {
  * @example
  * const { ok: users, err: failures } = await Result.partition(ids.map(fetchUser));
  */
-export function partition<const Results extends readonly ResultLike[]>(results: Results): ModeValue<ResultPartition<OkOf<Results[number]>, ErrOf<Results[number]>>, CollectionMode<Results[number]>>;
+export function partition<const Results extends readonly ResultLike[]>(results: Results): ModeValue<ResultPartition<OkOf<Results[number]>, ErrOf<Results[number]>>, PlainCollectionMode<Results>>;
 export function partition(results: readonly ResultLike[]): unknown {
   return combineMembers(settleMembers(results), expectResult, (settled) => {
     const buckets: ResultPartition<unknown, unknown> = {

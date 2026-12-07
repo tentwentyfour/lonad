@@ -1,12 +1,14 @@
 import {
   err,
   from,
+  None,
   none,
   ok,
   Optional,
   Result,
   some,
 } from '#lonad/index';
+import { defect } from '#lonad/result/result-core';
 
 const parsed = Result.try(() => JSON.parse('{"answer":"123"}'))
   .filter((value) => typeof value === 'object' && value !== null && 'answer' in value, () => 'Missing answer property')
@@ -179,6 +181,16 @@ const contexts: Context[] = [
   { params: { employee: '000000000000000000000001', month: '2026-11' } },
 ];
 
+function identity<T>(value: T): T {
+  const rng = Math.random();
+
+  if (rng < 0.5) {
+    throw new Error('random failure');
+  }
+
+  return value;
+}
+
 // await Result.all(contexts.map(updateTimetable));
 
 for (const context of contexts) {
@@ -186,11 +198,17 @@ for (const context of contexts) {
 }
 
 function same<T, E>(result: Result<T, E>) {
-  return result.map((value) => value);
+  return result.map(identity);
 }
 
 function notSame<T, E>(result: Result<T, E>) {
-  return result.map((value) => value);
+  return result.map(identity);
 }
 
-const e = await same(notSame(ok({}).toAsync()));
+const e = (await same(notSame(ok({}).toAsync()))).unwrap();
+
+console.log(e);
+
+function check(flag: boolean) { return flag ? ok(1) : err('x'); }
+
+const result = check(true).map((n) => n + 1);

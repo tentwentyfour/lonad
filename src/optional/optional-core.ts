@@ -151,7 +151,7 @@ export abstract class OptionalCore<T> {
    * @param predicate - Called with the value of a `Some`.
    * @returns `true` for a `Some` whose value satisfies the predicate.
    */
-  isSomeAnd<This>(this: This, predicate: (value: T) => boolean): ModeValue<boolean, This>;
+  isSomeAnd<This>(this: This, predicate: (value: ValueOf<This>) => boolean): ModeValue<boolean, This>;
   isSomeAnd(predicate: (value: T) => boolean): unknown {
     return this.isSome() && predicate(this.value);
   }
@@ -165,9 +165,9 @@ export abstract class OptionalCore<T> {
    * some(2).map((value) => value * 2); // SyncOptional<number>
    * some(2).map(() => undefined); // Some(undefined), use mapNullable to collapse
    */
-  map<This, U>(this: This, transform: (value: T) => U & AnyOnly<Awaited<U>>): LiftOptional<U, AnyToUnknown<Awaited<U>>, This>;
-  map<This, U>(this: This, transform: (value: T) => U & AsyncOnly<U>): LiftOptional<U, Awaited<U>, This>;
-  map<This, U>(this: This, transform: (value: T) => U): ModeOptional<U, This>;
+  map<This, U>(this: This, transform: (value: ValueOf<This>) => U & AnyOnly<Awaited<U>>): LiftOptional<U, AnyToUnknown<Awaited<U>>, This>;
+  map<This, U>(this: This, transform: (value: ValueOf<This>) => U & AsyncOnly<U>): LiftOptional<U, Awaited<U>, This>;
+  map<This, U>(this: This, transform: (value: ValueOf<This>) => U): ModeOptional<U, This>;
   map(transform: (value: T) => unknown): unknown {
     if (!this.isSome()) {
       return skip(this, [transform], settlePendingOptional);
@@ -186,10 +186,10 @@ export abstract class OptionalCore<T> {
    * @example
    * some(user).mapNullable((found) => found.address); // SyncOptional<Address>
    */
-  mapNullable<This, U>(this: This, transform: (value: T) => U & AnyOnly<Awaited<U>>): LiftOptional<U, PresentValue<Awaited<U>>, This>;
-  mapNullable<This, U>(this: This, transform: (value: T) => U & OptionalOnly<Awaited<U>>): LiftOptional<U, PresentValue<Awaited<U>>, This>;
-  mapNullable<This, U>(this: This, transform: (value: T) => U & AsyncOnly<U>): LiftOptional<U, NonNullable<Awaited<U>>, This>;
-  mapNullable<This, U>(this: This, transform: (value: T) => U): ModeOptional<NonNullable<U>, This>;
+  mapNullable<This, U>(this: This, transform: (value: ValueOf<This>) => U & AnyOnly<Awaited<U>>): LiftOptional<U, PresentValue<Awaited<U>>, This>;
+  mapNullable<This, U>(this: This, transform: (value: ValueOf<This>) => U & OptionalOnly<Awaited<U>>): LiftOptional<U, PresentValue<Awaited<U>>, This>;
+  mapNullable<This, U>(this: This, transform: (value: ValueOf<This>) => U & AsyncOnly<U>): LiftOptional<U, NonNullable<Awaited<U>>, This>;
+  mapNullable<This, U>(this: This, transform: (value: ValueOf<This>) => U): ModeOptional<NonNullable<U>, This>;
   mapNullable(transform: (value: T) => unknown): unknown {
     if (!this.isSome()) {
       return skip(this, [transform], settlePendingOptional);
@@ -207,7 +207,7 @@ export abstract class OptionalCore<T> {
    * @returns The Optional returned by the callback, or `None`.
    * @throws {TypeError} When the callback returns something else than an Optional or a Result.
    */
-  flatMap<This, R extends OptionalLike>(this: This, transform: (value: T) => R): LiftOptional<R, ValueOf<R>, This>;
+  flatMap<This, R extends OptionalLike>(this: This, transform: (value: ValueOf<This>) => R): LiftOptional<R, ValueOf<R>, This>;
   flatMap(transform: (value: T) => unknown): unknown {
     if (!this.isSome()) {
       return skip(this, [transform], settlePendingOptional);
@@ -224,8 +224,8 @@ export abstract class OptionalCore<T> {
    * @param predicate - Called with the value of a `Some`. A type guard narrows the value; a promise makes the chain async.
    * @returns The same `Some`, or `None`.
    */
-  filter<This, S extends T>(this: This, predicate: (value: T) => value is S): ModeOptional<S, This>;
-  filter<This, P extends boolean | PromiseLike<boolean>>(this: This, predicate: (value: T) => P): LiftOptional<P, T, This>;
+  filter<This, S extends ValueOf<This>>(this: This, predicate: (value: ValueOf<This>) => value is S): ModeOptional<S, This>;
+  filter<This, P extends boolean | PromiseLike<boolean>>(this: This, predicate: (value: ValueOf<This>) => P): LiftOptional<P, ValueOf<This>, This>;
   filter(predicate: (value: T) => unknown): unknown {
     if (!this.isSome()) {
       return skip(this, [predicate], settlePendingOptional);
@@ -247,8 +247,8 @@ export abstract class OptionalCore<T> {
    * from(name).reject(isEmpty); // SyncOptional<string>
    * some(value).reject(isNull); // SyncOptional<Exclude<typeof value, null>>
    */
-  reject<This, S extends T>(this: This, predicate: (value: T) => value is S): ModeOptional<Exclude<T, S>, This>;
-  reject<This, P extends boolean | PromiseLike<boolean>>(this: This, predicate: (value: T) => P): LiftOptional<P, T, This>;
+  reject<This, S extends ValueOf<This>>(this: This, predicate: (value: ValueOf<This>) => value is S): ModeOptional<Exclude<ValueOf<This>, S>, This>;
+  reject<This, P extends boolean | PromiseLike<boolean>>(this: This, predicate: (value: ValueOf<This>) => P): LiftOptional<P, ValueOf<This>, This>;
   reject(predicate: (value: T) => unknown): unknown {
     if (!this.isSome()) {
       return skip(this, [predicate], settlePendingOptional);
@@ -267,8 +267,8 @@ export abstract class OptionalCore<T> {
    * @param effect - Called with the value of a `Some`. A promise makes the chain async, and is awaited before the chain continues.
    * @returns The same Optional.
    */
-  tap<This, U>(this: This, effect: (value: T) => U & AsyncOnly<U>): LiftOptional<U, T, This>;
-  tap<This>(this: This, effect: (value: T) => unknown): ModeOptional<T, This>;
+  tap<This, U>(this: This, effect: (value: ValueOf<This>) => U & AsyncOnly<U>): LiftOptional<U, ValueOf<This>, This>;
+  tap<This>(this: This, effect: (value: ValueOf<This>) => unknown): ModeOptional<ValueOf<This>, This>;
   tap(effect: (value: T) => unknown): unknown {
     if (!this.isSome()) {
       return skip(this, [effect], settlePendingOptional);
@@ -288,7 +288,7 @@ export abstract class OptionalCore<T> {
    * @example
    * from(query.lang).or(some(DEFAULT_LANG));
    */
-  or<This, R extends OptionalLike>(this: This, alternative: R): LiftOptional<R, T | ValueOf<R>, This>;
+  or<This, R extends OptionalLike>(this: This, alternative: R): LiftOptional<R, ValueOf<This> | ValueOf<R>, This>;
   or(alternative: unknown): unknown {
     if (this.isSome()) {
       return skip(this, [alternative], settlePendingOptional);
@@ -306,7 +306,7 @@ export abstract class OptionalCore<T> {
    * @example
    * fromCache(key).orElse(() => fromDatabase(key));
    */
-  orElse<This, R extends OptionalLike>(this: This, computeAlternative: () => R): LiftOptional<R, T | ValueOf<R>, This>;
+  orElse<This, R extends OptionalLike>(this: This, computeAlternative: () => R): LiftOptional<R, ValueOf<This> | ValueOf<R>, This>;
   orElse(computeAlternative: () => unknown): unknown {
     if (this.isSome()) {
       return skip(this, [computeAlternative], settlePendingOptional);
@@ -342,7 +342,7 @@ export abstract class OptionalCore<T> {
    * @example
    * from(user.firstName).zip(from(user.lastName)); // SyncOptional<[string, string]>
    */
-  zip<This, R extends OptionalLike>(this: This, other: R): LiftOptional<R, [T, ValueOf<R>], This>;
+  zip<This, R extends OptionalLike>(this: This, other: R): LiftOptional<R, [ValueOf<This>, ValueOf<R>], This>;
   zip(other: unknown): unknown {
     if (!this.isSome()) {
       return skip(this, [other], settlePendingOptional);
@@ -363,7 +363,7 @@ export abstract class OptionalCore<T> {
    * @returns The `Some` of the two, or `None` when both or neither are `Some`.
    * @throws {TypeError} When the other value is neither an Optional nor a Result.
    */
-  xor<This, R extends OptionalLike>(this: This, other: R): LiftOptional<R, T | ValueOf<R>, This>;
+  xor<This, R extends OptionalLike>(this: This, other: R): LiftOptional<R, ValueOf<This> | ValueOf<R>, This>;
   xor(other: unknown): unknown {
     return proceed(() => other, (produced) => {
       const otherOptional = expectOptional(produced);
@@ -386,9 +386,9 @@ export abstract class OptionalCore<T> {
    * @example
    * from(user).prop('address').prop('zip'); // SyncOptional<string>
    */
-  prop<This, K extends keyof T, V extends T[K] = T[K]>(this: This, key: K & AnyOnly<V>): ModeOptional<PresentValue<V>, This>;
-  prop<This, K extends keyof T, V extends T[K] = T[K]>(this: This, key: K & OptionalOnly<V>): ModeOptional<PresentValue<V>, This>;
-  prop<This, K extends keyof T>(this: This, key: K): ModeOptional<NonNullable<T[K]>, This>;
+  prop<This, K extends keyof ValueOf<This>, V extends ValueOf<This>[K] = ValueOf<This>[K]>(this: This, key: K & AnyOnly<V>): ModeOptional<PresentValue<V>, This>;
+  prop<This, K extends keyof ValueOf<This>, V extends ValueOf<This>[K] = ValueOf<This>[K]>(this: This, key: K & OptionalOnly<V>): ModeOptional<PresentValue<V>, This>;
+  prop<This, K extends keyof ValueOf<This>>(this: This, key: K): ModeOptional<NonNullable<ValueOf<This>[K]>, This>;
   prop(key: keyof T): unknown {
     if (!this.isSome()) {
       return none;
@@ -404,7 +404,7 @@ export abstract class OptionalCore<T> {
    * @returns The value of a `Some`.
    * @throws {UnwrapError} For `None`.
    */
-  unwrap<This>(this: This, message?: string): ModeValue<T, This>;
+  unwrap<This>(this: This, message?: string): ModeValue<ValueOf<This>, This>;
   unwrap(message = 'Called unwrap on a None'): unknown {
     if (!this.isSome()) {
       throw new UnwrapError(message);
@@ -419,7 +419,7 @@ export abstract class OptionalCore<T> {
    * @param fallback - Returned for `None`.
    * @returns The value of a `Some`, or the fallback.
    */
-  unwrapOr<This, U>(this: This, fallback: U): ModeValue<T | U, This>;
+  unwrapOr<This, U>(this: This, fallback: U): ModeValue<ValueOf<This> | U, This>;
   unwrapOr(fallback: unknown): unknown {
     return this.isSome()
       ? this.value
@@ -432,7 +432,7 @@ export abstract class OptionalCore<T> {
    * @param computeFallback - Called for `None`, returns the fallback.
    * @returns The value of a `Some`, or the computed fallback.
    */
-  unwrapOrElse<This, U>(this: This, computeFallback: () => U): ModeValue<T | U, This>;
+  unwrapOrElse<This, U>(this: This, computeFallback: () => U): ModeValue<ValueOf<This> | U, This>;
   unwrapOrElse(computeFallback: () => unknown): unknown {
     return this.isSome()
       ? this.value
@@ -444,7 +444,7 @@ export abstract class OptionalCore<T> {
    *
    * @returns The value, or `null`.
    */
-  toNullable<This>(this: This): ModeValue<T | null, This>;
+  toNullable<This>(this: This): ModeValue<ValueOf<This> | null, This>;
   toNullable(): unknown {
     return this.unwrapOr(null);
   }
@@ -454,7 +454,7 @@ export abstract class OptionalCore<T> {
    *
    * @returns The value, or `undefined`.
    */
-  toUndefined<This>(this: This): ModeValue<T | undefined, This>;
+  toUndefined<This>(this: This): ModeValue<ValueOf<This> | undefined, This>;
   toUndefined(): unknown {
     return this.unwrapOr(undefined);
   }
@@ -470,7 +470,7 @@ export abstract class OptionalCore<T> {
    *   none: () => 'anonymous',
    * });
    */
-  match<This, SomeReturn, NoneReturn>(this: This, handlers: OptionalMatcher<T, SomeReturn, NoneReturn>): ModeValue<SomeReturn | NoneReturn, This>;
+  match<This, SomeReturn, NoneReturn>(this: This, handlers: OptionalMatcher<ValueOf<This>, SomeReturn, NoneReturn>): ModeValue<SomeReturn | NoneReturn, This>;
   match(handlers: OptionalMatcher<T, unknown, unknown>): unknown {
     return this.isSome()
       ? handlers.some(this.value)
@@ -483,8 +483,8 @@ export abstract class OptionalCore<T> {
    * @param error - The error of the `Err` for `None`.
    * @returns An `Ok` of the value, or an `Err` of the error.
    */
-  okOr<This, const F>(this: This, error: F & AnyOnly<F>): ModeResult<T, AnyToUnknown<F>, This>;
-  okOr<This, const F>(this: This, error: F): ModeResult<T, F, This>;
+  okOr<This, const F>(this: This, error: F & AnyOnly<F>): ModeResult<ValueOf<This>, AnyToUnknown<F>, This>;
+  okOr<This, const F>(this: This, error: F): ModeResult<ValueOf<This>, F, This>;
   okOr(error: unknown): unknown {
     return this.isSome()
       ? ok(this.value)
@@ -497,9 +497,9 @@ export abstract class OptionalCore<T> {
    * @param computeError - Called for `None`, returns the error. A promise makes the Result async.
    * @returns An `Ok` of the value, or an `Err` of the error; a `Defect` when the callback throws or its promise rejects.
    */
-  okOrElse<This, const F>(this: This, computeError: () => F & AnyOnly<Awaited<F>>): LiftResult<F, T, AnyToUnknown<Awaited<F>>, This>;
-  okOrElse<This, const F>(this: This, computeError: () => F & AsyncOnly<F>): LiftResult<F, T, Awaited<F>, This>;
-  okOrElse<This, const F>(this: This, computeError: () => F): ModeResult<T, F, This>;
+  okOrElse<This, const F>(this: This, computeError: () => F & AnyOnly<Awaited<F>>): LiftResult<F, ValueOf<This>, AnyToUnknown<Awaited<F>>, This>;
+  okOrElse<This, const F>(this: This, computeError: () => F & AsyncOnly<F>): LiftResult<F, ValueOf<This>, Awaited<F>, This>;
+  okOrElse<This, const F>(this: This, computeError: () => F): ModeResult<ValueOf<This>, F, This>;
   okOrElse(computeError: () => unknown): unknown {
     if (this.isSome()) {
       return skip(ok(this.value), [computeError], settlePending);
@@ -550,7 +550,7 @@ export abstract class OptionalCore<T> {
    *
    * @returns An AsyncOptional of the same Optional.
    */
-  toAsync(): AsyncOptional<T>;
+  toAsync<This>(this: This): AsyncOptional<ValueOf<This>>;
   toAsync(): unknown {
     return settlePendingOptional(Promise.resolve(this));
   }

@@ -15,6 +15,7 @@ import type {
   IsAsync,
   LiftMode,
   ModeValue,
+  PlainCollectionMode,
 } from '#lonad/internal/type-utils';
 
 interface Thenable {
@@ -155,6 +156,26 @@ describe('CollectionMode', () => {
 
   it('gives undefined when no member is a promise', () => {
     expectTypeOf<CollectionMode<number>>().toEqualTypeOf<undefined>();
+  });
+});
+
+describe('PlainCollectionMode', () => {
+  it('gives undefined when no member is a promise', () => {
+    expectTypeOf<PlainCollectionMode<readonly number[]>>().toEqualTypeOf<undefined>();
+    expectTypeOf<PlainCollectionMode<[number, string]>>().toEqualTypeOf<undefined>();
+  });
+
+  it('gives a promise-like when a tuple member is a promise', () => {
+    expectTypeOf<PlainCollectionMode<[number, Promise<string>]>>().toEqualTypeOf<PromiseLike<unknown>>();
+  });
+
+  it('gives undefined or a promise-like when a tuple member might be a promise', () => {
+    expectTypeOf<PlainCollectionMode<[number, number | Promise<string>]>>().toEqualTypeOf<undefined | PromiseLike<unknown>>();
+  });
+
+  it('gives undefined or a promise-like for an array that might hold promises', () => {
+    expectTypeOf<PlainCollectionMode<readonly Promise<number>[]>>().toEqualTypeOf<undefined | PromiseLike<unknown>>();
+    expectTypeOf<PlainCollectionMode<readonly (number | Promise<number>)[]>>().toEqualTypeOf<undefined | PromiseLike<unknown>>();
   });
 });
 

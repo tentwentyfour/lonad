@@ -1,37 +1,25 @@
 {
-  "ts-node-esm": {
-    "require": ["tsconfig-paths/register"]
-  },
-
   "compilerOptions": {
+    "target": "es2023",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
     "strict": true,
-    "outDir": "./lib",
-    "target": "ES6",
-    "module": "ES6",
-
-    // enabling esModuleInterop will cause all project using lonad to have to use esModuleInterop
-    // as such it is disabled by default,
-    "esModuleInterop": false,
-
-    "allowSyntheticDefaultImports":true,
-    "moduleResolution": "Node",
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "isolatedDeclarations": true,
     "declaration": true,
-
-    "baseUrl": ".",
-    "paths": {
-      "@src/*": ["src/*"],
-      "@generated/*": ["src/generated/*"],
-      "@utils/*": ["src/utils/*"],
-      "@result/*": ["src/result/*"],
-      "@optional/*": ["src/optional/*"],
-    },
+    "rewriteRelativeImportExtensions": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "forceConsistentCasingInFileNames": true,
+    "customConditions": ["source"],
+    "types": ["node"],
+    "noEmit": true
   },
-  "include": ["./src/**/*"],
-  "exclude": [
-    "**/*.spec.ts",
-    "**/generators/**/*",
-    "./lib/**/*",
-    "./bundle/**/*",
-    "./node_modules/**/*"
-  ]
+  "include": ["src", "test", "vitest.config.ts"]
 }

@@ -1,0 +1,175 @@
+import {
+  describe,
+  expectTypeOf,
+  it,
+} from 'vitest';
+
+import type {
+  AnyOnly,
+  AnyToUnknown,
+  AsyncOnly,
+  CollectionMode,
+  IfAny,
+  HasPromiseLike,
+  IsAny,
+  IsAsync,
+  LiftMode,
+  ModeValue,
+} from '#lonad/internal/type-utils';
+
+interface Thenable {
+  then: PromiseLike<number>['then'];
+}
+
+describe('IsAny', () => {
+  it('is true for any', () => {
+    expectTypeOf<IsAny<ReturnType<typeof JSON.parse>>>().toEqualTypeOf<true>();
+  });
+
+  it('is false for unknown, never and plain types', () => {
+    expectTypeOf<IsAny<unknown>>().toEqualTypeOf<false>();
+    expectTypeOf<IsAny<never>>().toEqualTypeOf<false>();
+    expectTypeOf<IsAny<number>>().toEqualTypeOf<false>();
+    expectTypeOf<IsAny<Promise<number>>>().toEqualTypeOf<false>();
+  });
+});
+
+describe('AnyToUnknown', () => {
+  it('turns any into unknown', () => {
+    expectTypeOf<AnyToUnknown<ReturnType<typeof JSON.parse>>>().toEqualTypeOf<unknown>();
+  });
+
+  it('keeps every other type', () => {
+    expectTypeOf<AnyToUnknown<number>>().toEqualTypeOf<number>();
+    expectTypeOf<AnyToUnknown<unknown>>().toEqualTypeOf<unknown>();
+    expectTypeOf<AnyToUnknown<never>>().toEqualTypeOf<never>();
+    expectTypeOf<AnyToUnknown<string | undefined>>().toEqualTypeOf<string | undefined>();
+  });
+});
+
+describe('HasPromiseLike', () => {
+  it('is true for a Promise, a PromiseLike and a union with a Promise', () => {
+    expectTypeOf<HasPromiseLike<Promise<number>>>().toEqualTypeOf<true>();
+    expectTypeOf<HasPromiseLike<PromiseLike<number>>>().toEqualTypeOf<true>();
+    expectTypeOf<HasPromiseLike<number | Promise<string>>>().toEqualTypeOf<true>();
+    expectTypeOf<HasPromiseLike<Thenable>>().toEqualTypeOf<true>();
+  });
+
+  it('is false for plain types, unknown and never', () => {
+    expectTypeOf<HasPromiseLike<number>>().toEqualTypeOf<false>();
+    expectTypeOf<HasPromiseLike<unknown>>().toEqualTypeOf<false>();
+    expectTypeOf<HasPromiseLike<never>>().toEqualTypeOf<false>();
+  });
+
+  it('is true for any', () => {
+    expectTypeOf<HasPromiseLike<ReturnType<typeof JSON.parse>>>().toEqualTypeOf<true>();
+  });
+});
+
+describe('IsAsync', () => {
+  it('is false for any', () => {
+    expectTypeOf<IsAsync<ReturnType<typeof JSON.parse>>>().toEqualTypeOf<false>();
+  });
+
+  it('is false for unknown, never and plain types', () => {
+    expectTypeOf<IsAsync<unknown>>().toEqualTypeOf<false>();
+    expectTypeOf<IsAsync<never>>().toEqualTypeOf<false>();
+    expectTypeOf<IsAsync<number>>().toEqualTypeOf<false>();
+    expectTypeOf<IsAsync<undefined>>().toEqualTypeOf<false>();
+  });
+
+  it('is true for a Promise, a PromiseLike and a union with a Promise', () => {
+    expectTypeOf<IsAsync<Promise<number>>>().toEqualTypeOf<true>();
+    expectTypeOf<IsAsync<PromiseLike<number>>>().toEqualTypeOf<true>();
+    expectTypeOf<IsAsync<number | Promise<string>>>().toEqualTypeOf<true>();
+    expectTypeOf<IsAsync<Thenable>>().toEqualTypeOf<true>();
+  });
+});
+
+describe('IfAny', () => {
+  it('gives the type for any', () => {
+    expectTypeOf<IfAny<ReturnType<typeof JSON.parse>, string>>().toEqualTypeOf<string>();
+  });
+
+  it('is never for every other type', () => {
+    expectTypeOf<IfAny<unknown, string>>().toEqualTypeOf<never>();
+    expectTypeOf<IfAny<number, string>>().toEqualTypeOf<never>();
+  });
+});
+
+describe('AnyOnly', () => {
+  it('is unknown for any', () => {
+    expectTypeOf<AnyOnly<ReturnType<typeof JSON.parse>>>().toEqualTypeOf<unknown>();
+  });
+
+  it('is never for every other type', () => {
+    expectTypeOf<AnyOnly<unknown>>().toEqualTypeOf<never>();
+    expectTypeOf<AnyOnly<number>>().toEqualTypeOf<never>();
+    expectTypeOf<AnyOnly<Promise<number>>>().toEqualTypeOf<never>();
+  });
+});
+
+describe('AsyncOnly', () => {
+  it('is unknown for a Promise, a PromiseLike and a union with a Promise', () => {
+    expectTypeOf<AsyncOnly<Promise<number>>>().toEqualTypeOf<unknown>();
+    expectTypeOf<AsyncOnly<Thenable>>().toEqualTypeOf<unknown>();
+    expectTypeOf<AsyncOnly<number | Promise<string>>>().toEqualTypeOf<unknown>();
+  });
+
+  it('is never for plain types, any, unknown and never', () => {
+    expectTypeOf<AsyncOnly<number>>().toEqualTypeOf<never>();
+    expectTypeOf<AsyncOnly<ReturnType<typeof JSON.parse>>>().toEqualTypeOf<never>();
+    expectTypeOf<AsyncOnly<unknown>>().toEqualTypeOf<never>();
+    expectTypeOf<AsyncOnly<never>>().toEqualTypeOf<never>();
+  });
+});
+
+describe('LiftMode', () => {
+  it('keeps the receiver for a plain return type', () => {
+    expectTypeOf<LiftMode<number>>().toEqualTypeOf<undefined>();
+    expectTypeOf<LiftMode<number, Thenable>>().toEqualTypeOf<Thenable>();
+  });
+
+  it('gives a promise-like for a promise-like return type', () => {
+    expectTypeOf<LiftMode<Promise<number>>>().toEqualTypeOf<PromiseLike<unknown>>();
+    expectTypeOf<LiftMode<PromiseLike<number>>>().toEqualTypeOf<PromiseLike<unknown>>();
+    expectTypeOf<LiftMode<Thenable>>().toEqualTypeOf<PromiseLike<unknown>>();
+  });
+
+  it('gives the receiver or a promise-like for a union with a promise', () => {
+    expectTypeOf<LiftMode<number | Promise<string>>>().toEqualTypeOf<undefined | PromiseLike<unknown>>();
+    expectTypeOf<LiftMode<number | Promise<string>, Thenable>>().toEqualTypeOf<Thenable | PromiseLike<unknown>>();
+  });
+
+  it('keeps the receiver for any, unknown and never', () => {
+    expectTypeOf<LiftMode<ReturnType<typeof JSON.parse>>>().toEqualTypeOf<undefined>();
+    expectTypeOf<LiftMode<unknown>>().toEqualTypeOf<undefined>();
+    expectTypeOf<LiftMode<never>>().toEqualTypeOf<undefined>();
+  });
+});
+
+describe('CollectionMode', () => {
+  it('gives a promise-like when any member is a promise', () => {
+    expectTypeOf<CollectionMode<number | Promise<string>>>().toEqualTypeOf<PromiseLike<unknown>>();
+  });
+
+  it('gives undefined when no member is a promise', () => {
+    expectTypeOf<CollectionMode<number>>().toEqualTypeOf<undefined>();
+  });
+});
+
+describe('ModeValue', () => {
+  it('keeps the value on a receiver that is not a promise', () => {
+    expectTypeOf<ModeValue<number, unknown>>().toEqualTypeOf<number>();
+    expectTypeOf<ModeValue<Promise<number>, string>>().toEqualTypeOf<Promise<number>>();
+  });
+
+  it('gives a promise of the awaited value on a promise-like receiver', () => {
+    expectTypeOf<ModeValue<number, Thenable>>().toEqualTypeOf<Promise<number>>();
+    expectTypeOf<ModeValue<number | Promise<string>, Thenable>>().toEqualTypeOf<Promise<number | string>>();
+  });
+
+  it('gives either on a union of receivers', () => {
+    expectTypeOf<ModeValue<number, string | Thenable>>().toEqualTypeOf<number | Promise<number>>();
+  });
+});

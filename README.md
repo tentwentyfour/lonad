@@ -1,1598 +1,519 @@
-
 # Lonad
-by [Florian Simon](https://github.com/floriansimon1)
 
-TypeScript Support by [Marx Jason](https://github.com/xxjasonxx1996)
+by [Florian Simon](https://github.com/floriansimon1), [Marx Jason](https://github.com/xxjasonxx1996)
 
 *Like lodash, but for monads…*
 
 ![node](https://img.shields.io/node/v/lonad)
 [![npm](https://img.shields.io/npm/v/lonad)](https://www.npmjs.com/package/lonad)
-[![TypeScript](https://img.shields.io/badge/TypeScript-4.9.5-blue)](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html)
 
-## Focus
+## Introduction
 
-This currently provides `Optional` and `Result` types in Javascript & Typescript.
+Lonad gives you a `Result<T, E>` and an `Optional<T>` for TypeScript. Both work the same way whether your code is sync or async, and the package has no runtime dependencies.
 
-What's different in this `Maybe`/`Optional`/`Either`/`Result` implementation? Here, pragmatism is valued above fantasy-land compliance. lonad draws inspiration on Haskell's `Maybe`, and, like lodash, tortures nice concepts to put emphasis on user-friendliness and convenience.
+If you are upgrading from 0.3, have a look at [MIGRATION.md](MIGRATION.md). Every change is also listed in [CHANGELOG.md](CHANGELOG.md).
 
-Another notable difference from folktale's `Result`: lonad's `Result` handles asynchronous computation chains.
+## Features
 
+- **Typed errors** - A `Result` knows the type of its error, not only the type of its value. When you chain steps with `flatMap`, the error types of all steps are combined.
+- **Automatic async** - A chain starts out synchronous. As soon as one of the callbacks returns a promise, the rest of the chain becomes async, and you can simply `await` it.
+- **One type for sync and async** - A `Result<T, E>` is either a `SyncResult` or an `AsyncResult`, so a function that takes a `Result` works with both. The same goes for `Optional<T>`.
+- **No crashes in a Result chain** - If a callback throws or rejects, you get back a `Defect` instead of an exception. A `Defect` is not an `Err`, so a bug can never be mistaken for an expected error.
+- **No `any`** - A value typed `any`, such as the return value of `JSON.parse`, becomes `unknown` once it is inside a Result or an Optional. This forces you to narrow it before you use it.
+- **A predictable `Optional`** - `map` never turns a value into `None`. Only `from`, `mapNullable` and `prop` treat `null` and `undefined` as missing.
 
-## TypeScript support
+## Table of Contents
 
-This library is written in Typescript and provides type definitions for Typescript users.
+- [Installation](#installation)
+- [Getting started](#getting-started)
+- [Result](#result)
+- [Optional](#optional)
+- [Async chains](#async-chains)
+- [Result and Optional together](#result-and-optional-together)
+- [Collections](#collections)
+- [JSON](#json)
+- [Iteration](#iteration)
+- [Checking for a Result or an Optional](#checking-for-a-result-or-an-optional)
+- [Types](#types)
 
-It is also written in a way that allows Typescript to infer types in most cases, so you don't have to specify them manually.
+## Installation
 
-Although, it is recommended to use TypeScript, it is not mandatory. The library is written in a way that allows it to be used in Javascript projects without any hassle.
+```sh
+npm install lonad
+```
 
-> Be aware that version `0.3.0` adds types in a limited way. This is due to the fact that Typescript curried functions are not supported yet.
+Lonad is ESM only and requires Node 22.12 or later. On those versions you can still load it from CommonJS with `require()`. The package is written in TypeScript and ships its own type declarations.
 
-### IMPORTANT:
-The usage of `Typescript 4.9.5` or higher is recommended. Versions below `4.9.5` may not be able to infer types in certain cases.
+## Getting started
 
-### Example
+For this first example we will write a function that parses an age. If the input is not a valid age, the function returns an error instead of throwing.
+
+```ts
+import { Result, type SyncResult } from 'lonad';
+
+class InvalidAge extends Error {
+  readonly code = 'INVALID_AGE';
+}
+
+function parseAge(input: string): SyncResult<number, InvalidAge> {
+  const age = Number(input);
+
+  return Number.isInteger(age) && age >= 0
+    ? Result.ok(age)
+    : Result.err(new InvalidAge(input));
+}
+
+const label = parseAge('42')
+  .map((age) => `${age} years`)
+  .unwrapOr('unknown age'); // '42 years'
+```
+
+The same function can also be built entirely from Results. Here the chain starts with `fromNullable`, so if the input turns out to be `null` or `undefined` at runtime (despite its type), you get back an `Err` with its own error type. Each step after that transforms or checks the value, and the error types of all steps are combined.
 
 ```ts
 import { Result } from 'lonad';
 
-const result = Result.expect(42) // Infered type: Result<number>
-  .map(x => x * 2)
-  .tap(console.log) // 84
-  .map(async x => x + 2) // Promise<number>
-  .tap(console.log) // 86
-  .get(); // Promise<number>
-
-```
-
-## Installing
-
-
-### Node.js
-
-`$ npm install lonad`
-
-Once installed, you can import the library using `import` or `require`:
-
-```js
-import { Optional, Result } from 'lonad';
-```
-
-```js
-const { Optional, Result } = require('lonad');
-```
-
-
-### Browser
-
-`$ bower install lonad`
-
-### CDN
-
-> Currently unavailable!
-
-#### ES6
-```html
-<script src="https://unpkg.com/lonad/bundle/lonad-bundle.js"></script>
-```
-Or minified version (recommended for production `~17kb`):
-```html
-<script src="https://unpkg.com/lonad/bundle/lonad-bundle.min.js"></script>
-```
-Usage:
-```html
-<script>
-  const { Optional, Result } = lonad;
-</script>
-```
-
-#### As a module
-```html
-<script type="module" src="https://unpkg.com/lonad/lonad-bundle.es.js"></script>
-```
-
-## ROADMAP
-
-* [x] `Optional` type
-* [x] `Result` type
-* [x] Typescript support
-* [x] Bundled version
-* [ ] Further improve Typescript support
-* [ ] Write documentation for the `generator` systems
-* [ ] Immutable `Optional` and `Result` types.
-
-
-## TESTS
-
-To run the tests, simply execute:
-
-`$ npm run test`
-
-## What is an `Optional`
-
-
-
-An `Optional` is, as its name suggests, a wrapper for a value that can potentially be absent. It is written as an object that can have two potential states, `Some` or `None`. When an `Optional` is a `Some`, it means that a value is present. When it's a `None`, it means that the value is absent.
-
-
-
-### What's the point?
-
-
-
-This allows you to avoid the dreaded `x is undefined` class of Javascript errors completely, by providing a safe API, that the rest of this document will explain.
-
-
-
-## What is a `Result`
-
-
-
-A `Result` models the result of a computation chain in a functional way. In other words, it encapsulates the result of executing code. It can handle asynchronous code, code that may fail with a specific value and even computation chains that may be interrupted (*aborted*) in the middle of the chain if some error occurred. A `Result` can have one of the 4 following subtypes:
-
-
-
-* `Ok`: Similar to `Optional`'s `Some`, models return values of computation chains.
-
-* `Error`: Similar to `Optional`'s `None`, models chains that errored in a recoverable way. The difference with `None` is that errors can also have values.
-
-* `Aborted`: Same as `Error`, but it's not recoverable.
-
-* `Pending`: Wraps the 3 other types in asynchronous contexts.
-
-
-
-### What's the point?
-
-
-
-The point here is the same as for `Optional` (safety), but with a focus on readability. Returning a `Result` from a function signals that your function may fail and gives you details about the failure when it occurs. In certain contexts, you can also see it as an interruptible `Promise` chain. If you never liked `async`/`await` because of the verbosity of error handling using `try`/`catch`, then you'll love `Result`. A nice advantage is that it makes it easy to be specific about errors without writing tons of try catch blocks, which makes your error-handling code more testable.
-
-
-
-### Recipes
-
-
-
-#### `Optional` recipes
-
-| Name &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Description |
-|-----|-------------|
-| `get` | Get the value or **throws** an error. |
-| `getOrElse` | Get the value or return a default value. |
-| `filter` | Checks whether the Optional's value passes a predicate. |
-| `reject` | Checks whether the Optional's value fails a predicate. |
-| `or` | Returns the original optional if it is present, or the return value of the provided replacement function if the original value is not present. |
-| `map` | Alias for `transform`. |
-| `nullableMap` | Maps the value of the Optional to a new value and allows the transformation to return `null` or `undefined`. |
-| `flatMap` | Maps the value of the Optional to a new value and returns either the new value or itself if the Optional is `None`. |
-| `transform` | Maps the value of the Optional to a new value. |
-| `match` | Pattern matches on the optional value and returns the result of executing the corresponding function for the matching case. |
-| `property` | Maps the value of the Optional to a property of the value and wraps the value in an `Some Optional`. |
-| `nullableProperty` | Maps the value of the Optional to a property of the value and wraps the value in an `Optional`. |
-| `optionalProperty` | Maps the value of the Optional to a property of the value. |
-| `tap` | Executes a function if the Optional is present. |
-| `satisfies` | Checks whether the Optional satisfies a predicate. |
-| `valueEquals` | Checks whether the Optional's value is equal to another value. |
-| `recover` | Recovers from a `None` Optional. |
-| `replace` | Replace the value of the Optional. |
-
-* [⚓](#optional-construction) Constructing an `Optional`.
-
-* [⚓](#optionalfromnullablenullablevalue) Constructing an `Optional` using a nullable value.
-
-* [⚓](#optionals-mapλ) Transforming the value wrapped in an `Optional`.
-
-* [⚓](#optionals-replacevalue) Changing the value wrapped in an `Optional` to another value.
-
-* [⚓](#optionals-get) Unsafe unboxing of `Optional` values.
-
-* [⚓](#optional-value-presence) Checking presence or absence of `Optional` value.
-
-* [⚓](#optionals-satisfiespredicate) Checking that a wrapped value satisfies a predicate.
-
-* [⚓](#optionals-getorelsevalue) Safe unboxing of `Optional` values.
-
-* [⚓](#optionals-filterλ) Transforming a `Some` into a `None` when a condition is met.
-
-* [⚓](#optionals-rejectλ) Transforming a `Some` into a `None` when a condition is not met.
-
-* [⚓](#optionals-propertypropertyname) Transforming a `Some` into a `Some` wrapping a property of the initial `Some`'s wrapped value.
-
-* [⚓](#optionals-nullablepropertypropertyname) Transforming a `Some` into an `Optional` based on a nullable property of the initial `Some`'s wrapped value.
-
-* [⚓](#optionals-optionalpropertypropertyname) Transforming a `Some` into an `Optional` based on a nullable property of the initial `Some`'s wrapped value.
-
-* [⚓](#optionals-valueequalsvalue) Checking if a `Some`'s value equals a given value.
-
-* [⚓](#optionals-flatmapλ) Transforming a `Some` into another `Optional`.
-
-* [⚓](#optionals-matchmatcher) `Optional` pattern matching.
-
-* [⚓](#optionals-orλoroptional) Selecting the first available `Some`.
-
-* [⚓](#optionalfirstoptionals) Selecting the first available `Some` in an array.
-
-* [⚓](#optionals-recoverλ) Transforming a `None` into a `Some`.
-
-* [⚓](#optionals-orλoroptional) Transforming a `None` into an `Optional`.
-
-* [⚓](#optional-serialization) `Optional` serialization.
-
-* [⚓](#optionalalloptionals) Constructing a `Some` wrapping an array of values from other `Some` instances.
-
-* [⚓](#optionalwhentruthy-value) Construct a new Some if a condition is met.
-
-* [⚓](#optionals-tapλ) Executing a function on a Some without changing it.
-
-
-
-#### `Result` recipes
-
-
-| Name &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Description |
-| ----- | ----------- |
-| [⚓](#result’s-get) `get` | Returns the `value` of the result. If the result is not `Ok`, it will throw an **error**. |
-| [⚓](#result’s-getorelse) `getOrElse` | Returns the `value` of the result. If the result is not Ok, it will return the `value` provided. |
-| [⚓](#result’s-merge) `merge` | Returns the result value if it is `Ok`, otherwise returns the `error` value. |
-| [⚓](#result’s-recover) `recover` | Recovers from an error if an error occured. |
-| [⚓](#result’s-replace) `replace` | Replace the `value` of the result. Will only replace the value if the result is `Ok`. |
-| [⚓](#result’s-property) `property` | Returns the wrapped property value if the result contains an object. Will always return an `Ok` result even if the property was not found. |
-| [⚓](#result’s-expectproperty) `expectProperty` | Returns the wrapped property value if the result contains an object. Will return an `Error` result if the property was not found. |
-| [⚓](#result’s-tap) `tap` | Tap into the result and perform an action. Will only perform the action if the result is `Ok`. |
-| [⚓](#result’s-taperror) `tapError` | Tap the error value if result is an `error`. |
-| [⚓](#result’s-satisfies) `satisfies` | Test if the result satisfies a predicate. Will only test the predicate if the result is `Ok`. |
-| [⚓](#result’s-valueequals) `valueEquals` | Test if the result value equals another value. Will only test the equality if the result is `Ok`. |
-| [⚓](#result’s-map) `map` | Maps the result value, returns an `Ok` result even if the passed value is `undefined`. |
-| [⚓](#result’s-maperror) `mapError` | Map the error value if result is an `error`. |
-| [⚓](#result’s-expectmap) `expectMap` | Maps the result `value`, returns an Error result if the passed value is `undefined`. |
-| [⚓](#result’s-transform) `transform` | Alias for `map`. Maps the result value, returns an Ok result even if the passed value is `undefined`. |
-| [⚓](#result’s-flatmap) `flatMap` | Maps the result value and *flattens* the result. |
-| [⚓](#result’s-reject) `reject` | Rejects the result if the predicate returns true. Will only test the predicate if the result is `Ok`. |
-| [⚓](#result’s-filter) `filter` | Filters the result if the predicate returns true. Will only test the predicate if the result is `Ok`. |
-| [⚓](#result’s-match) `match` | Match the result type and return a value. |
-| [⚓](#result’s-abortonerror) `abortOnError` | Aborts the excution if the result is an `error`. |
-| [⚓](#result’s-abortonerrorwith) `abortOnErrorWith` | Aborts the excution if the result is an `error` with an error value. |
-| [⚓](#result’s-recoverwhen) `recoverWhen` | Recover the result if it is an `error` and the predicate returns true. |
-| [⚓](#result’s-asynchronous) `asynchronous` | Converts the result to a `asyncronous` result. |
-| [⚓](#result’s-topromise) `toPromise` | Converts the result to a `promise`. |
-| [⚓](#result’s-tooptional) `toOptional` | Converts the result to an `optional` object. |
-
-
-## General tips
-
-
-
-What is called a nullable here is a value that is either `null` or `undefined`.
-
-
-
-You can use `new` to instantiate `Result`/`Optional`, but it's not mandatory. Just using `Optional.Some(3)` is also OK.
-
-
-
-Every `Optional` or `Result` method is available in auto-curried, instance-last parameter version, which allows you to write the following code:
-
-
-
-```javascript
-
-const  optionals  = [1, 2, 3].map(Optional.Some);
-
-const  addThree  =  x  =>  x  +  3;
-
-
-
-// This evaluates to [4, 5, 6].
-
-const  results  =  optionals
-
-.map(Optional.map(addThree))
-
-.map(Optional.getOrElse(0));
-
-```
-
-
-
-## Reference (by example)
-
-
-
-### Optional
-
-
-
-*Wrapper for values that can be absent.*
-
-
-
-#### Some
-
-
-
-*`Optional` subtype for present values.*
-
-
-
-#### None
-
-
-
-*`Optional` subtype for absent values.*
-
-
-
-#### `Optional` construction
-
-
-
-```javascript
-
-const  present1  =  Some(value);
-
-const  absent1  =  None();
-
-
-
-const  present2  =  new  Some(value);
-
-const  absent2  =  new  None();
-
-```
-
-
-
-#### `Optional.fromNullable(nullableValue)`
-
-
-
-```javascript
-
-// These will evaluate to Some instances.
-
-Optional.fromNullable(3);
-
-Optional.fromNullable(0);
-
-Optional.fromNullable('');
-
-Optional.fromNullable(NaN);
-
-
-
-// These will evaluate to None().
-
-Optional.fromNullable(null);
-
-Optional.fromNullable(undefined);
-
-```
-
-
-
-#### `Optional`'s `get()`
-
-
-
-*Note: using this is **NOT** recommended!*.
-
-
-
-```javascript
-
-// This will evaluate to 2.
-
-Some(2).get();
-
-
-
-// This will throw.
-
-None().get();
-
-
-
-// You can also pass a custom exception message:
-
-try {
-
-None().get("message");
-
-} catch (error) {
-
-// This will log "message".
-
-console.log(error.message);
-
+class InvalidArgument extends Error {
+  readonly code = 'INVALID_ARGUMENT';
 }
 
-```
-
-
-
-#### `Optional` value presence
-
-
-
-*Note: writing a check based on these flags, then doing `optional.get()` is a **very bad** code smell.*
-
-
-
-```javascript
-
-// These will evaluate to true.
-
-Some(2).valuePresent;
-
-None().valueAbsent;
-
-
-
-// These will evaluate to false.
-
-None().valuePresent;
-
-Some(2).valueAbsent;
-
-```
-
-
-
-#### `Optional`'s `satisfies(predicate)`
-
-
-
-```javascript
-
-// This evaluates to true.
-
-Some(3).satisfies(x  =>  x  ===  3);
-
-
-
-// These evaluate to false.
-
-Some(3).satisfies(x  =>  x  ===  4);
-
-None().satisfies(() =>  true);
-
-```
-
-
-
-#### `Optional`'s `getOrElse(value)`
-
-
-
-```javascript
-
-// This will evaluate to 2.
-
-Some(2).getOrElse(0);
-
-
-
-// This will evaluate to 0.
-
-None().getOrElse(0);
-
-```
-
-
-
-#### `Optional`'s `map(λ)`
-
-
-
-*`map` is also aliased to `transform` if you have a tendency to confuse `Optional`'s `map` with `Array`'s.*
-
-
-
-```javascript
-
-// This will evaluate to 3.
-
-Some(2).map(x  =>  x  +  1).getOrElse(0);
-
-
-
-// This will evaluate to 0.
-
-None().map(x  =>  x  +  1).getOrElse(0);
-
-```
-
-
-
-#### `Optional`'s `replace(value)`
-
-
-
-```javascript
-
-// This will evaluate to 3.
-
-Some(2).replace(3).getOrElse(0);
-
-
-
-// This will evaluate to 0.
-
-None().replace(3).getOrElse(0);
-
-```
-
-
-
-#### `Optional`'s `filter(λ)`
-
-
-
-*Opposite of `reject`.*
-
-
-
-```javascript
-
-// This will evaluate to Some(2).
-
-Some(2).filter(Boolean);
-
-
-
-// This will evaluate to None().
-
-Some(0).filter(Boolean);
-
-
-
-// This will evaluate to None().
-
-None().filter(Boolean);
-
-```
-
-
-
-#### `Optional`'s `reject(λ)`
-
-
-
-*Opposite of `filter`.*
-
-
-
-```javascript
-
-// This will evaluate to None().
-
-Some(2).reject(Boolean);
-
-
-
-// This will evaluate to Some(0).
-
-Some(0).reject(Boolean);
-
-
-
-// This will evaluate to None().
-
-None().reject(Boolean);
-
-```
-
-
-
-
-#### `Optional`'s `property(propertyName)`
-
-
-
-```javascript
-
-// This will evaluate to Some(2).
-
-Some({ a: 2 }).property('a');
-
-
-
-// This will evaluate to None().
-
-None().property('a');
-
-```
-
-
-
-
-#### `Optional`'s `nullableProperty(propertyName)`
-
-
-
-```javascript
-
-// This will evaluate to Some(2).
-
-Some({ a: 2 }).nullableProperty('a');
-
-
-
-// This will evaluate to None().
-
-Some({ a: 2 }).nullableProperty('b');
-
-
-
-// This will evaluate to None().
-
-None().nullableProperty('a');
-
-```
-
-
-
-
-#### `Optional`'s `optionalProperty(propertyName)`
-
-
-
-```javascript
-
-// This will evaluate to Some(2).
-
-Some({ a: Some(2) }).optionalProperty('a');
-
-
-
-// This will evaluate to None().
-
-Some({ a: None() }).optionalProperty('a');
-
-
-
-// This will evaluate to None().
-
-None().optionalProperty('a');
-
-```
-
-
-
-#### `Optional`'s `valueEquals(value)`
-
-
-
-*This functions uses triple equal (`===`) for comparisons.*
-
-
-
-```javascript
-
-// This will evaluate to true.
-
-Some(2).valueEquals(2);
-
-
-
-// This will evaluate to false.
-
-Some(3).valueEquals(2);
-
-
-
-// This will evaluate to false.
-
-None().valueEquals('a');
-
-```
-
-
-
-#### `Optional`'s `flatMap(λ)`
-
-
-
-*This is used to nest transformations that return `Optional` instances, as you can see in the example below.*
-
-
-
-```javascript
-
-// This will evaluate to Some('Ford T').
-
-retrieveUserFromDatabase(1)
-
-.optionalProperty('carId')
-
-.flatMap(retrieveCarFromDatabase)
-
-.property('model')
-
-
-
-// This will evaluate to None().
-
-retrieveUserFromDatabase(2)
-
-.optionalProperty('carId')
-
-.flatMap(retrieveCarFromDatabase)
-
-.property('model')
-
-
-
-// This will evaluate to None().
-
-retrieveUserFromDatabase(3)
-
-.optionalProperty('carId')
-
-.flatMap(retrieveCarFromDatabase)
-
-.property('model')
-
-
-
-function  retrieveUserFromDatabase(id) {
-
-if (id  ===  1) {
-
-return  Some({ id, carId: Some(1) });
-
-} else  if (id  ===  2) {
-
-return  Some({ id, carId: None() });
-
+class InvalidAge extends Error {
+  readonly code = 'INVALID_AGE';
 }
 
+function parseAge(input: string) {
+  return Result.fromNullable(input, () => new InvalidArgument('input is missing'))
+    .map(Number)
+    .filter(
+      (age) => Number.isInteger(age) && age >= 0,
+      (wrappedInput) => new InvalidAge(String(wrappedInput))
+    );
+} // SyncResult<number, InvalidArgument | InvalidAge>
 
+const label = parseAge('-1')
+  .map((age) => `${age} years`)
+  .unwrapOr('unknown age'); // 'unknown age'
+```
 
-return  None();
+## Result
 
+Lonad has three Result types. A `SyncResult<T, E>` is a Result you can read right away. An `AsyncResult<T, E>` is a Result that is still being computed, so you have to `await` it first. A `Result<T, E>` can be either one of them.
+
+Use `Result<T, E>` for a function that does not care whether it gets a sync or an async Result. Every method gives you back the same kind it was called on, so the function below returns a `SyncResult` for a `SyncResult`, and an `AsyncResult` for an `AsyncResult`:
+
+```ts
+import { ok, type Result } from 'lonad';
+
+declare function fetchUser(id: string): Promise<{ name: string }>;
+
+function nameOf<E>(user: Result<{ name: string }, E>): Result<string, E> {
+  return user.map((found) => found.name);
 }
 
+nameOf(ok({ name: 'Ada' })); // works with a SyncResult
+nameOf(ok('42').map(fetchUser)); // and with an AsyncResult
+```
 
+If your own function is synchronous, it should return a `SyncResult`. This way its callers can read the value without `await`.
 
-function  retrieveCarFromDatabase(id) {
+A `SyncResult<T, E>` is always one of these three:
 
-if (id  ===  1) {
+| Variant | Created by | Meaning |
+|---|---|---|
+| `Ok<T>` | `ok(value)` | The operation succeeded, and holds a value of type `T`. |
+| `Err<E>` | `err(error)` | The operation failed in a way you expected, and holds an error of type `E`. |
+| `Defect` | A callback that throws, or a promise that rejects | The operation failed in a way nobody expected, for example because of a bug. It holds the original error as its `cause`. |
 
-return  Some({ id, model: 'Ford T' });
+You can import `ok` and `err` directly, or use them as `Result.ok` and `Result.err`.
 
+You no longer need `as const` for your errors. Lonad keeps the literal type of an error, so `err('not found')` will be typed as `SyncResult<never, 'not found'>`. The same goes for errors returned from a callback, for example `mapErr(() => 'not found')`.
+
+If the error is an object, it will be made readonly, and its literals are kept as well: `err({ code: 'NOT_FOUND' })` is typed as `SyncResult<never, { readonly code: 'NOT_FOUND' }>`. Values on the other hand are widened as usual, so `ok('a')` is a `SyncResult<string, never>`.
+
+```ts
+import { err, ok, Result } from 'lonad';
+
+const success = ok(1); // SyncResult<number, never>
+const failure = err('not found'); // SyncResult<never, 'not found'>
+const parsed = Result.try(() => JSON.parse('{"a":1}')); // SyncResult<unknown, never>
+```
+
+### Creating a Result
+
+| Static | Returns |
+|---|---|
+| `Result.ok(value)` / `ok(value)` | An `Ok` holding the value. |
+| `Result.err(error)` / `err(error)` | An `Err` holding the error. |
+| `Result.try(run, onThrow?)` | An `Ok` holding the return value of `run`. If `run` throws, you get a `Defect`, or an `Err` with the return value of `onThrow` if you passed it. If `run` is async, you get an `AsyncResult`. |
+| `Result.fromPromise(promise, onReject?)` | An `AsyncResult` holding the resolved value. If the promise rejects, you get a `Defect`, or an `Err` with the return value of `onReject` if you passed it. |
+| `Result.fromNullable(value, onNullish)` | An `Ok` holding the value. If the value is `null`, `undefined` or `None`, you get an `Err` with the return value of `onNullish`. An Optional will be unwrapped, and a promise makes the Result async. |
+
+`ok` wraps whatever you give it, including `null` and `undefined`. You should only use it for values that your own code produced. For anything that comes from outside (a request, a file, or a caller written in JavaScript), start with `fromNullable`, `try` or `fromPromise` instead. That way a missing value or a failure ends up as an `Err`, and not as an `Ok`.
+
+```ts
+import { Result } from 'lonad';
+
+class MalformedJson extends Error {
+  readonly code = 'MALFORMED_JSON';
 }
 
+function readConfig(text: string) {
+  return Result.try(() => JSON.parse(text), (cause) => new MalformedJson('Bad config', { cause }));
+} // SyncResult<unknown, MalformedJson>
 
+const port = Result.fromNullable(process.env.PORT, () => 'PORT is not set'); // SyncResult<string, 'PORT is not set'>
+```
 
-return  None();
+### Transforming
 
+Each of these methods only runs on the variants listed in the "Runs on" column. On every other variant it does nothing and returns the Result as it is, so `map` on an `Err` simply returns the same `Err`.
+
+| Method | Runs on | Description |
+|---|---|---|
+| `map(fn)` | `Ok` | Replaces the value with the return value of `fn`. If `fn` returns a Result, it will not be flattened; use `flatMap` for that. |
+| `flatMap(fn, mapError?)` | `Ok` | Replaces the Result with the Result returned by `fn`, and combines the error types of both. If you pass `mapError`, it replaces the error of the Result returned by `fn`, and only that one. |
+| `and(other)` | `Ok` | Replaces the Result with `other`. |
+| `zip(other)` | `Ok` | Combines the value with the value of `other` into a pair: `Ok([a, b])`. |
+| `filter(predicate, onReject)` | `Ok` | Keeps the value if `predicate` returns `true`. Otherwise you get an `Err` with the return value of `onReject`. If `predicate` is a type guard, the value type is narrowed. |
+| `reject(predicate, onReject)` | `Ok` | The opposite of `filter`. If `predicate` returns `true`, you get an `Err` with the return value of `onReject`, otherwise the value is kept. If `predicate` is a type guard, its type is removed from the value type. |
+| `mapErr(fn)` | `Err` | Replaces the error with the return value of `fn`. |
+| `tap(fn)` / `tapErr(fn)` / `tapDefect(fn)` | `Ok` / `Err` / `Defect` | Runs `fn` for its side effect, and returns the Result unchanged. |
+
+```ts
+import { err, ok, type SyncResult } from 'lonad';
+
+class NotANumber extends Error {
+  readonly code = 'NOT_A_NUMBER';
+}
+class Negative extends Error {
+  readonly code = 'NEGATIVE';
 }
 
+function parse(input: string): SyncResult<number, NotANumber> {
+  const parsed = Number(input);
+
+  return Number.isNaN(parsed)
+    ? err(new NotANumber(input))
+    : ok(parsed);
+}
+
+function positive(value: number): SyncResult<number, Negative> {
+  return value < 0
+    ? err(new Negative(String(value)))
+    : ok(value);
+}
+
+const doubled = ok('21')
+  .flatMap(parse)
+  .flatMap(positive)
+  .map((value) => value * 2); // SyncResult<number, NotANumber | Negative>
 ```
 
-
-
-#### `Optional`'s `match(matcher)`
-
-
-
-```javascript
-
-// This evaluates to 1.
-
-Some(3).match({
-
-Some: value  =>  value  -  2,
-
-None: () =>  2
-
-});
-
-
-
-// This evaluates to 3.
-
-Some(3).match({ None: () =>  2 });
-
-
-
-// This evaluates to 1.
-
-Some(3).match({ Some: value  =>  value  -  2 });
-
-
-
-// This will throw.
-
-None().match({ Some: value  =>  value  -  2 });
-
-
-
-// This evaluates to 1.
-
-None().match({ None: () =>  1 });
-
-```
-
-
-
-#### `Optional`'s `recover(λ)`
-
-
-
-*Kind of equivalent to `map` but for `None` instances.*
-
-
-
-```javascript
-
-// This evaluate to Some(3).
-
-None().recover(() =>  Some(3));
-
-
-
-// This evaluates to Some(2).
-
-Some(2).recover(() =>  3);
-
-```
-
-
-
-#### `Optional`'s `or(λOrOptional)`
-
-
-
-*When passed a function, it is kind of equivalent to `flatMap` but for `None` instances.*
-
-
-
-```javascript
-
-// These evaluate to Some(3).
-
-None().or(Some(3));
-
-None().or(() =>  Some(3));
-
-
-
-// These evaluate to None().
-
-None().or(None());
-
-None().or(None);
-
-
-
-// These evaluate to Some(2).
-
-Some(2).or(None);
-
-Some(2).or(Some(3));
-
-Some(2).or(() =>  Some(3));
-
-```
-
-
-
-#### `Optional` serialization
-
-
-
-```javascript
-
-// As long as the wrapped value is serializable, you can serialize using JSON.stringify.
-
-const  serialized  =  JSON.stringify(Some(3));
-
-
-
-// And deserialize it using Optional.fromParsedJson. This evaluates to Some(3).
-
-Optional.fromParsedJson(JSON.parse(serialized));
-
-```
-
-
-
-#### `Optional.when(truthy, value)`
-
-
-
-```javascript
-
-// These evaluate to None().
-
-Optional.when(null);
-
-Optional.when(undefined);
-
-Optional.when(0);
-
-Optional.when('');
-
-Optional.when(NaN);
-
-
-
-// These evaluate to Some(4).
-
-Optional.when(true, 4);
-
-Optional.when(' ', 4);
-
-Optional.when({}, 4);
-
-Optional.when(1, 4);
-
-```
-
-
-
-#### `Optional.first(optionals)`
-
-
-
-```javascript
-
-// This evaluates to None().
-
-Optional.first([None(), None(), None()]);
-
-
-
-// These evaluate to Some(3).
-
-Optional.first([Some(3), None(), None()]);
-
-Optional.first([None(), Some(3), None()]);
-
-Optional.first([None(), None(), Some(3)]);
-
-```
-
-
-
-#### `Optional.all(optionals)`
-
-
-
-*Works a bit like `Promise.all`.*
-
-
-
-```javascript
-
-// These evaluate to None().
-
-Optional.all([Some(3), Some(3), None()]);
-
-Optional.all([Some(3), None(), Some(3)]);
-
-Optional.all([None(), Some(3), Some(3)]);
-
-
-
-// This evaluates to Some([1, 2, 3]).
-
-Optional.all([Some(1), Some(2), Some(3)]);
-
-```
-
-
-
-#### `Optional`'s `tap(λ)`
-
-
-
-```javascript
-
-// This prints 'hello' and evaluates to Some(3).
-
-Optional.Some(3).tap(x  =>  console.log("Hello") ||  x  +  1);
-
-
-
-// This does not call λ and does not print 'Test'.
-
-Optional.None().tap(x  =>  console.log("Test"));
-
-```
-
-### Result
-
-Wraps a value that can either be a `Ok` or a `Error`. It is useful for error handling and for functions that can fail.
-
-#### Ok
-
-`Result` subclass that wraps a value that represents a successful operation.
-
-```js
-const myResult = Result.Ok(3);
-
-// This will evaluate to 3.
-console.log(myResult.value);
-```
-
-> Note, it is bad pratice to directly access properties, use appropriate methods instead.
-
-#### Error
-
-`Result` subclass that wraps a value that represents a failed operation.
-
-```js
-const myResult = Result.Error('Something went wrong');
-
-// This will evaluate to 'Something went wrong'.
-console.log(myResult.error);
-```
-
-> Note, it is bad pratice to directly access properties, use appropriate methods instead.
-
-#### Aborted
-
-`Result` subclass that wraps a value that represents an aborted operation. This breaks the chain of operations. It cannot be recovered from.
-
-```js
-const myResult = Result.Aborted('Something went wrong');
-
-// This will evaluate to 'Something went wrong'.
-console.log(myResult.error);
-```
-
-> Note, it is bad pratice to directly access properties, use appropriate methods instead.
-
-#### Pending
-
-`Result` subclass that wraps a value that represents a pending operation. Once a single link in a chain of operations is pending, the whole chain becomes asynchronous.
-
-```js
-const myResult = Result.Pending(Promise.resolve(3));
-
-// This will evaluate to 3.
-console.log(await myResult.promise);
-```
-
-> Note, it is bad pratice to directly access properties, use appropriate methods instead.
-
-#### `Result`'s `expect(value)`
-
-The `expect` method is used to wrap a value that can either be a `Ok` or a `Error`. The value can also be asynchronous.
-
-```js
-// This evaluates to Ok(3).
-Result.expect(3);
-
-// This evaluates to Error('Something went wrong').
-Result.expect(undefined);
-
-// This evaluates to Pending(3).
-Result.expect(Promise.resolve(3));
-```
-
-#### `Result`'s `get`
-
-Returns the value of the `Result` instance. If the instance is a `Error` or `Aborted` it will **throw** an error.
-
-Definition:
-```ts
-function get(): T | Promise<T>;
-```
-
-Example:
-```js
-// This evaluates to 3.
-Result.Ok(3).get();
-
-// This will throw.
-Result.Error('Something went wrong').get();
-```
-
-#### `Result`'s `getOrElse`
-
-Returns the value of the `Result` instance. If the instance is a `Error` or `Aborted` it will return the provided default value.
-
-Definition:
-```ts
-function getOrElse<Y>(value?: Y): T | Y | Promise<T> | Promise<Y>;
-```
-
-Example:
-```js
-// This evaluates to 3.
-Result.Ok(3).getOrElse();
-
-// This evaluates to 4.
-Result.Error('Something went wrong').getOrElse(4);
-```
-
-#### `Result`'s `merge`
-
-Returns the result value if it is Ok, otherwise returns the error value.
-
-Definition:
-```ts
-function merge(): T | Promise<T>;
-```
-
-Example:
-```js
-// This evaluates to 3.
-Result.Ok(3).merge();
-
-// This evaluates to 'Something went wrong'.
-Result.Error('Something went wrong').merge();
-```
-
-#### `Result`'s `recover`
-
-Recovers from an error if an error occured.
-
-Definition:
-```ts
-function recover<R>(λ: (x: any) => R): Result<T | R>;
-```
-
-Example:
-```js
-// This evaluates to Ok(3).
-Result.Ok(3).recover(() => 4);
-
-// This evaluates to Ok(4).
-Result.Error('Something went wrong').recover(() => 4);
-```
-
-#### `Result`'s `replace`
-
-Replace the value of the result. Will only replace the value if the result is Ok.
-
-Definition:
-```ts
-function replace<Y = T>(value: Y | Promise<Y>): Result<Y>;
-```
-
-Example:
-```js
-// This evaluates to Ok(4).
-Result.Ok(3).replace(4);
-
-// This evaluates to Ok(4).
-Result.Error('Something went wrong').replace(4);
-
-// This evaluates to Aborted('Something went wrong').
-Result.Aborted('Something went wrong').replace(4);
-```
-
-#### `Result`'s `property`
-
-Returns the wrapped property value if the result contains an object. Will always return an Ok result even if the property was not found.
-
-Definition:
-```ts
-function property<Y extends string>(propertyName: Y): Result<T[Y]>;
-```
-
-Example:
-```js
-// This evaluates to Ok(3).
-Result.Ok({ a: 3 }).property('a');
-
-// This evaluates to Ok(undefined).
-Result.Ok({ a: 3 }).property('b');
-
-// This evaluates to Error('Something went wrong').
-Result.Error('Something went wrong').property('a');
-```
-
-#### `Result`'s `expectProperty`
-
-Returns the wrapped property value if the result contains an object. Will return an Error result if the property was not found.
-
-Definition:
-```ts
-function expectProperty<Y extends string>(propertyName: Y): Result<T[Y]>;
-```
-
-Example:
-```js
-// This evaluates to Ok(3).
-Result.Ok({ a: 3 }).expectProperty('a');
-
-// This evaluates to Error('Property "b" not found').
-Result.Ok({ a: 3 }).expectProperty('b');
-
-// This evaluates to Error('Something went wrong').
-Result.Error('Something went wrong').expectProperty('a');
-```
-
-#### `Result`'s `tap`
-
-Tap into the result and perform an action. Will only perform the action if the result is Ok.
-
-Definition:
-```ts
-function tap(λ: (x: T) => void | Promise<void>): Result<T>;
-```
-
-Example:
-```js
-// This prints 3.
-Result.Ok(3).tap(x => console.log(x));
-
-// This prints also prints 3.
-Result.Ok(3).tap(console.log);
-
-// This does not print anything.
-Result.Error('Something went wrong').tap(x => console.log(x));
-```
-
-#### `Result`'s `tapError`
-
-Tap the error value if result is an error.
-
-Definition:
-```ts
-function tapError(λ: (x: any) => Promise<void> | void): Result<T>;
-```
-
-Example:
-```js
-// This prints 'Something went wrong'.
-Result.Error('Something went wrong').tapError(x => console.log(x));
-
-// This does not print anything.
-Result.Ok(3).tapError(x => console.log(x));
-```
-
-#### `Result`'s `satisfies`
-
-Test if the result satisfies a predicate. Will only test the predicate if the result is Ok.
-
-Definition:
-```ts
-function satisfies(predicate: (x: T) => T | boolean): boolean | Promise<boolean>;
-```
-
-Example:
-```js
-// This evaluates to true.
-Result.Ok(3).satisfies(x => x === 3);
-
-// This evaluates to false.
-Result.Ok(3).satisfies(x => x === 4);
-
-// This evaluates to false.
-Result.Error('Something went wrong').satisfies(x => x === 3);
-```
-
-#### `Result`'s `valueEquals`
-
-Test if the result value equals another value. Will only test the equality if the result is Ok.
-
-Definition:
-```ts
-function valueEquals(value: T): boolean | Promise<boolean>;
-```
-
-Example:
-```js
-// This evaluates to true.
-Result.Ok(3).valueEquals(3);
-
-// This evaluates to false.
-Result.Ok(3).valueEquals(4);
-
-// This evaluates to false.
-Result.Error('Something went wrong').valueEquals(3);
-```
-
-#### `Result`'s `map`
-
-Maps the result value, returns an Ok result even if the passed value is undefined.
-
-Definition:
-```ts
-function map<Y>(λ: (x: T) => Y | Promise<Y>): Result<Y>;
-```
-
-Example:
-```js
-// This evaluates to Ok(4).
-Result.Ok(3).map(x => x + 1);
-
-// This evaluates to Ok(undefined).
-Result.Ok(3).map(x => undefined);
-
-// This evaluates to Error('Something went wrong').
-Result.Error('Something went wrong').map(x => x + 1);
-```
-
-#### `Result`'s `mapError`
-
-Map the error value if result is an error.
-
-Definition:
-```ts
-function mapError(λ: (x: any) => Promise<any> | any): Result<T>;
-```
-
-Example:
-```js
-// This evaluates to Error('tapped error').
-Result.Error('Something went wrong').mapError(x => 'tapped error');
-
-// This evaluates to Ok(3).
-Result.Ok(3).mapError(x => 'tapped error');
-```
-
-#### `Result`'s `expectMap`
-
-Maps the result value, returns an Error result if the passed value is undefined.
-
-Definition:
-```ts
-function expectMap<Y>(λ: (x: T) => Y | Promise<Y>): Result<Y>;
-```
-
-Example:
-```js
-// This evaluates to Ok(4).
-Result.Ok(3).expectMap(x => x + 1);
-
-// This evaluates to Error('Expected value but got undefined').
-Result.Ok(3).expectMap(x => undefined);
-
-// This evaluates to Error('Something went wrong').
-Result.Error('Something went wrong').expectMap(x => x + 1);
-```
-
-#### `Result`'s `flatMap`
-
-Maps the result value and flattens the result. Returns an Error result if the passed value is undefined.
-
-Definition:
-```ts
-function flatMap<Y>(λ: (x: T) => Y | Promise<Y> | Result<Y>): Result<Y>;
-```
-
-Example:
-```js
-// This evaluates to Ok(4).
-Result.Ok(3).flatMap(x => x + 1);
-
-// This evaluates to Ok(4).
-Result.Ok(3).flatMap(x => Result.Ok(x + 1));
-
-// This evaluates to Error('Expected value but got undefined').
-Result.Ok(3).flatMap(x => undefined);
-
-// This evaluates to Error('Something went wrong').
-Result.Error('Something went wrong').flatMap(x => x + 1);
-```
-
-#### `Result`'s `reject`
-
-Rejects the result if the predicate returns true. Will only test the predicate if the result is Ok.
-
-Definition:
-```ts
-function reject(predicate: (x: T) => Promise<boolean> | boolean): Result<T>;
-```
-
-Example:
-```js
-// This evaluates to Ok(3).
-Result.Ok(3).reject(x => x === 4);
-
-// This evaluates to Error('Rejected').
-Result.Ok(3).reject(x => x === 3);
-
-// This evaluates to Error('Something went wrong').
-Result.Error('Something went wrong').reject(x => x === 3);
-```
-
-#### `Result`'s `filter`
-
-Allows the result if the predicate returns true. Will only test the predicate if the result is Ok.
-
-Definition:
-```ts
-function filter(predicate: (x: T) => Promise<boolean> | boolean): Result<T>;
-```
-
-Example:
-```js
-// This evaluates to Ok(3).
-Result.Ok(3).filter(x => x === 3);
-
-// This evaluates to Error('Filtered').
-Result.Ok(3).filter(x => x === 4);
-
-// This evaluates to Error('Something went wrong').
-Result.Error('Something went wrong').filter(x => x === 3);
-```
-
-#### `Result`'s `match`
-
-Matches the result type and returns the result of the matched function.
-
-Definition:
-```ts
-function match<Y>(λ: {
-  Ok: (x: T) => Y | Promise<Y>;
-  Error: (x: any) => Y | Promise<Y>;
-  Aborted: (x: any) => Y | Promise<Y>;;
-}): Y | Promise<Y>;
-```
-
-Example:
-```js
-// This evaluates to 3.
-Result.Ok('some Value').match({
-  Ok: (x) => 3,
-  Error: (x) => 4,
-  Aborted: (x) => 5,
-});
-
-// This evaluates to 4.
-Result.Error('Something went wrong').match({
-  Ok: () => 3,
-  Error: () => 4,
-  Aborted: () => 5,
-});
-
-// This evaluates to 5.
-Result.Aborted('Something went wrong').match({
-  Ok: () => 3,
-  Error: () => 4,
-  Aborted: () => 5,
-});
-```
-
-#### `Result`'s `abortOnError`
-
-Aborts the excution if the result is an error.
-
-Definition:
-```ts
-function abortOnError(): Result<T>;
-```
-
-Example:
-```js
-// This evaluates to Ok(3).
-Result.Ok(3).abortOnError();
-
-// This evaluates to Aborted('Something went wrong').
-Result.Error('Something went wrong').abortOnError();
-
-// This evaluates to Ok(4).
-Result.expect(3)
-  .map(x => x + 1)
-  .abortOnError();
-
-// This evaluates to Aborted('Value is not equal').
-Result.expect(3)
-  .map(x => x + 1)
-  .valueEquals(5)
-  .abortOnError();
-```
-
-#### `Result`'s `abortOnErrorWith`
-
-Aborts the excution if the result is an error with an error value.
+The second argument of `flatMap` lets you replace the error of a single step. It only receives the error of the Result returned by the callback. An `Err` from an earlier step is passed through untouched, and so is a `Defect`. This way each step of a long chain can define its own error on its own line:
 
 ```ts
-function abortOnErrorWith(error: any): Result<T>;
+const labelled = ok('21')
+  .flatMap(parse, () => 'not a number')
+  .flatMap(positive, () => 'negative')
+  .map((value) => value * 2); // SyncResult<number, 'not a number' | 'negative'>
 ```
 
-Example:
-```js
-// This evaluates to Ok(3).
-Result.Ok(3).abortOnErrorWith('Something went wrong');
+### Recovering
 
-// This evaluates to Aborted('Something went wrong').
-Result.Error('other error').abortOnErrorWith('Something went wrong');
+| Method | Runs on | Description |
+|---|---|---|
+| `recover(fn)` | `Err` | Turns the `Err` into an `Ok` with the return value of `fn`. |
+| `recoverIf(predicate, fn)` | `Err` | Same as `recover`, but only for the errors that `predicate` accepts. If `predicate` is a type guard, the recovered errors are removed from the error type. |
+| `orElse(fn)` | `Err` | Replaces the Result with the Result returned by `fn`. |
+| `recoverDefect(fn)` | `Defect` | Turns the `Defect` into an `Ok` with the return value of `fn`, which receives the cause. |
+| `catchDefect(fn)` | `Defect` | Turns the `Defect` into an `Err` with the return value of `fn`, which receives the cause. The type of that error is added to the error type. |
 
-// This evaluates to Ok(4).
-Result.expect(3)
-  .map(x => x + 1)
-  .abortOnErrorWith('Something went wrong');
+Keep in mind that `recover`, `recoverIf` and `orElse` will never recover a `Defect`. Only `recoverDefect` and `catchDefect` handle those.
 
-// This evaluates to Aborted('Something went wrong').
-Result.expect(3)
-  .map(x => x + 1)
-  .valueEquals(5)
-  .abortOnErrorWith('Something went wrong');
-```
-
-#### `Result`'s `recoverWhen`
-
-Recover the result if it is an error and the predicate returns true.
-
-Definition:
 ```ts
-function recoverWhen<Y>(predicate: (x: T) => boolean | Promise<boolean>, λ: (x: T) => Y): Result<Y>;
+import { type Result } from 'lonad';
+
+class NotFound extends Error {
+  readonly code = 'NOT_FOUND';
+}
+class Timeout extends Error {
+  readonly code = 'TIMEOUT';
+}
+
+function isNotFound(error: unknown): error is NotFound {
+  return error instanceof NotFound;
+}
+
+declare function loadName(id: string): Result<string, NotFound | Timeout>;
+
+const name = loadName('42').recoverIf(isNotFound, () => 'guest'); // Result<string, Timeout>
+
+const typed = loadName('42')
+  .map((found) => JSON.parse(found))
+  .catchDefect((cause) => new SyntaxError('Bad name', { cause })); // Result<unknown, NotFound | Timeout | SyntaxError>
 ```
 
-Example:
-```js
-// This evaluates to Ok(3).
-Result.Ok(3).recoverWhen(x => true, x => 4);
+### Getting the value out
 
-// This evaluates to Ok(4).
-Result.Error('Something went wrong').recoverWhen(x => true, x => 4);
+| Method | Description |
+|---|---|
+| `isOk()`, `isErr()`, `isDefect()` | Type guards for each variant. After the check you can read `value`, `error` or `cause`. |
+| `isOkAnd(predicate)`, `isErrAnd(predicate)` | Return `true` if the Result is that variant and `predicate` returns `true`. |
+| `unwrap()` | Returns the value. For an `Err` it throws an `UnwrapError` (with the error as its `cause`), and for a `Defect` it throws the original cause. |
+| `unwrapErr()` | Returns the error. For an `Ok` it throws an `UnwrapError`, and for a `Defect` it throws the original cause. |
+| `unwrapOr(fallback)`, `unwrapOrElse(fn)` | Return the value, or the fallback for an `Err` or a `Defect`. |
+| `merge()` | Returns the value or the error. For a `Defect` it throws the original cause. |
+| `match({ ok, err, defect })` | Calls the handler of the variant and returns its result. All three handlers are required. |
 
-// This evaluates to Error('Something went wrong').
-Result.Error('Something went wrong').recoverWhen(x => false, x => 4);
-```
-
-#### `Result`'s `asynchronous`
-
-Converts the result to a asyncronous result.
-
-Definition:
 ```ts
-function asynchronous(): Result<T>;
+import { ok } from 'lonad';
+
+const result = ok(2);
+
+if (result.isOk()) {
+  console.log(result.value);
+}
+
+const message = result.match({
+  ok: (value) => `got ${value}`,
+  err: (error) => `failed: ${String(error)}`,
+  defect: () => 'internal error',
+}); // string
 ```
 
-Example:
-```js
-// This evaluates to Pending(Ok(3)).
-Result.Ok(3).asynchronous();
+### Defects
 
-// This evaluates to Pending(Error('Something went wrong')).
-Result.Error('Something went wrong').asynchronous();
-```
+Every callback you pass to a Result method is wrapped in a `try/catch`, and every promise it returns is caught as well. If something throws or rejects, you get back a `Defect` that holds the original error, including its stack. This means that a Result chain will never throw, and an `AsyncResult` will never reject.
 
-#### `Result`'s `toPromise`
+There is one exception: methods that return a plain value instead of a Result (`match`, `unwrapOrElse`, `isOkAnd`, …) do not catch their callbacks. Whatever those callbacks do is up to you.
 
-Converts the result to a promise.
+A `Defect` passes through `map`, `flatMap`, `mapErr`, `tapErr`, `recover`, `recoverIf` and `orElse` without being touched. To handle it, use `tapDefect` (for example to log it), `recoverDefect`, `catchDefect`, or the `defect` handler of `match`.
 
-Definition:
+`Result.try` and `Result.fromPromise` also give you a `Defect`, unless you pass a function that turns the cause into a typed error.
+
 ```ts
-function toPromise(): Promise<T>;
+import { ok } from 'lonad';
+
+const result = ok('{').map((text) => JSON.parse(text)); // a Defect with the SyntaxError as cause
+
+result
+  .tapDefect((cause) => console.error(cause))
+  .unwrapOr({});
 ```
 
-Example:
-```js
-// This evaluates to 3.
-await Result.Ok(3).toPromise();
+## Optional
 
-// This throws an error.
-await Result.Error('Something went wrong').toPromise();
+A `SyncOptional<T>` is either a `Some<T>`, which holds a value, or `None`, which holds nothing. Just like for Result, there is also an `AsyncOptional<T>`, and an `Optional<T>` that can be either one of them.
 
-// This evaluates to 4.
-await Result.expect(3)
-  .map(x => x + 1)
-  .toPromise();
-```
-
-#### `Result`'s `toOptional`
-
-Converts the result to an optional object.
-
-Definition:
 ```ts
-function toOptional(): Optional<T>;
+import { from, none, Optional, some } from 'lonad';
+
+some(1); // SyncOptional<number>
+some(undefined); // SyncOptional<undefined>: Some holds any value, undefined included
+none; // SyncOptional<never>, a frozen value
+from(process.env.HOME); // SyncOptional<string>: None for null and undefined
+Optional.when(process.env.DEBUG === '1', () => 'verbose'); // SyncOptional<string>
 ```
 
-Example:
-```js
-// This evaluates to Some(3).
-Result.Ok(3).toOptional();
+You can import `some`, `none` and `from` directly, or use them as `Optional.some`, `Optional.none` and `Optional.from`.
 
-// This evaluates to None.
-Result.Error('Something went wrong').toOptional();
+### Missing values
 
-// This evaluates to Some(4).
-Result.expect(3)
-  .map(x => x + 1)
-  .toOptional();
+Only three functions treat `null`, `undefined` and `None` as missing, and turn them into `None`:
+
+- `from(value)`;
+- `mapNullable(fn)`, for the return value of `fn`;
+- `prop(key)`, for the property it reads.
+
+Every other method keeps the value as it is, so `some(1).map(() => undefined)` gives you `Some(undefined)`. This keeps `map` predictable, and it lets you represent a value that is present but `undefined`, for example a `Map` entry that was stored as `undefined`.
+
+Results are not treated as missing values either: `from(err('x'))` is a `Some` holding the `Err`.
+
+### Methods
+
+| Method | Description |
+|---|---|
+| `map(fn)` | Replaces the value with the return value of `fn`. The Optional will never be turned into `None`. |
+| `mapNullable(fn)` | Same as `map`, but if `fn` returns `null`, `undefined` or `None`, you get `None`. |
+| `prop(key)` | Reads a property of the value. If the property is missing, you get `None`. |
+| `flatMap(fn)` | Replaces the Optional with the Optional returned by `fn`. |
+| `filter(predicate)` | Keeps the value if `predicate` returns `true`, otherwise you get `None`. If `predicate` is a type guard, the value type is narrowed. |
+| `reject(predicate)` | The opposite of `filter`. If `predicate` returns `true`, you get `None`, otherwise the value is kept. If `predicate` is a type guard, its type is removed from the value type. |
+| `tap(fn)` | Runs `fn` for its side effect, and returns the Optional unchanged. |
+| `or(other)`, `orElse(fn)` | Replace `None` with `other`, or with the Optional returned by `fn`. |
+| `and(other)` | Replaces a `Some` with `other`. |
+| `zip(other)` | Combines both values into a pair: `Some([a, b])`. If either of them is `None`, you get `None`. |
+| `xor(other)` | Returns the `Some` if exactly one of the two is a `Some`, otherwise `None`. |
+| `okOr(error)`, `okOrElse(fn)` | Convert the Optional to a Result: an `Ok` with the value, or an `Err` with the error for `None`. |
+| `isSome()`, `isNone()` | Type guards. After `isSome()` you can read `value`. |
+| `isSomeAnd(predicate)` | Returns `true` if the Optional is a `Some` and `predicate` returns `true`. |
+| `unwrap(message?)` | Returns the value. For `None` it throws an `UnwrapError`. |
+| `unwrapOr(fallback)`, `unwrapOrElse(fn)` | Return the value, or the fallback for `None`. |
+| `toNullable()`, `toUndefined()` | Return the value, or `null` / `undefined` for `None`. |
+| `match({ some, none })` | Calls the handler of the variant and returns its result. Both handlers are required. |
+
+```ts
+import { from } from 'lonad';
+
+interface User {
+  address?: {
+    city?: string;
+  };
+}
+
+declare const user: User | undefined;
+
+const city = from(user)
+  .prop('address')
+  .prop('city')
+  .map((name) => name.toUpperCase())
+  .unwrapOr('UNKNOWN'); // string
 ```
+
+### Throwing callbacks
+
+Unlike Result, Optional does not catch exceptions. If a callback throws, the exception is thrown further, and if the callback of an `AsyncOptional` rejects, the `AsyncOptional` rejects as well.
+
+If a step must not crash, convert the Optional to a Result with `okOr` or `okOrElse` first. From there on, a throw becomes a `Defect`.
+
+## Async chains
+
+A chain stays synchronous until one of its callbacks returns a promise, or until you pass a promise as an argument. From that point on, you have an `AsyncResult` or an `AsyncOptional`, which has the same methods.
+
+```ts
+import { ok } from 'lonad';
+
+declare function fetchUser(id: string): Promise<{ name: string }>;
+
+const name = ok('42')
+  .map(fetchUser) // AsyncResult<{ name: string }, never>
+  .map((user) => user.name); // AsyncResult<string, never>
+
+const settled = await name; // SyncResult<string, never>
+const text = await name.unwrapOr('anonymous'); // string
+```
+
+A few things to keep in mind:
+
+- If you `await` an `AsyncResult`, you get a `SyncResult`, and if you `await` an `AsyncOptional`, you get a `SyncOptional`. Methods that return a plain value (`unwrap`, `match`, `isOkAnd`, …) return a promise of that value instead.
+- On a `Result` or an `Optional` that can be either one, those methods give you the value or a promise of it. If you `await` it, it works in both cases.
+- If a callback only sometimes returns a promise, the chain can be either one as well, and you get back a `Result` or an `Optional`.
+- The type guards (`isOk`, `isSome`, …) are not available on the async types, since a value that is still pending cannot be narrowed. You have to `await` it first.
+- `toJSON` and iteration are not available on the async types either.
+- An `AsyncResult` will never reject. An `AsyncOptional` rejects if one of its callbacks threw or rejected.
+- `toAsync()` turns a sync value into an async one.
+- You can also `await` a value that is already sync: `await ok(1)` gives you an equal `Ok`. This means a function can return either one, and its callers can always `await` the result.
+
+## Result and Optional together
+
+Wherever a method expects another Result, you can also pass it an Optional, and the other way around. They are converted like this:
+
+| Passed to | `Some(value)` | `None` | `Ok(value)` | `Err` / `Defect` |
+|---|---|---|---|---|
+| A Result method (`flatMap`, `orElse`, `and`, `zip`, `Result.all`, `any`, `partition`) | `Ok(value)` | `Err(new NoneError())` | | |
+| An Optional method (`flatMap`, `or`, `orElse`, `and`, `zip`, `xor`, `Optional.all`, `first`, `values`) | | | `Some(value)` | `None` |
+
+```ts
+import { from, isNoneError, ok } from 'lonad';
+
+const cache = new Map<string, number>();
+
+const cached = ok('answer')
+  .flatMap((key) => from(cache.get(key))) // SyncResult<number, NoneError>
+  .recoverIf(isNoneError, () => 42); // SyncResult<number, never>
+```
+
+If you want to convert explicitly, you can use:
+
+- `optional.okOr(error)` or `okOrElse(fn)`, which give you a Result;
+- `Optional.fromResult(result)`, which gives you an Optional (and an `AsyncOptional` for an `AsyncResult`);
+- `Result.fromNullable(optional, onNullish)`, which gives you a Result with your own error for `None`.
+
+Functions that wrap a value will never unwrap one. `ok(some(1))`, `some(ok(1))` and `ok(1).map(() => some(2))` all keep the inner value as it is.
+
+## Collections
+
+The functions below take a tuple, an array or, for `all` and `any`, a record. The members can be sync values, async values or promises. If any member is still pending, you get back an async value.
+
+| Static | Returns |
+|---|---|
+| `Result.all(results)` | An `Ok` with all values, in the same shape as the input. If a member failed, you get the first `Err` or `Defect` instead, in the order of the members. |
+| `Result.any(results)` | The first `Ok`. If there is none, you get the first `Defect`, and if there is none of those either, an `Err` with all errors in the same shape as the input. |
+| `Result.partition(results)` | An object `{ ok, err, defect }` with the values, the errors and the causes of the defects, each in the order of the members. If a member is pending, you get a promise of that object. |
+| `Optional.all(optionals)` | A `Some` with all values, in the same shape as the input, or `None` if one of them is `None`. |
+| `Optional.first(optionals)` | The first `Some`, or `None`. |
+| `Optional.values(optionals)` | A plain array with the values of every `Some`. If a member is pending, you get a promise of that array. |
+
+```ts
+import { err, from, ok, Optional, Result } from 'lonad';
+
+Result.all([ok(1), ok('a')]); // SyncResult<[number, string], never>
+Result.all({
+  id: ok(1),
+  name: err('missing'),
+}); // SyncResult<{ id: number; name: never }, 'missing'>
+
+Optional.values([from(1), from(null), from(3)]); // [1, 3]
+```
+
+## JSON
+
+`toJSON` gives you a plain object, which `JSON.stringify` uses automatically. To turn the parsed object back into a Result or an Optional, use `fromJSON`.
+
+```ts
+import { ok, Optional, Result, some } from 'lonad';
+
+const text = JSON.stringify(ok(1)); // '{"kind":"ok","value":1}'
+const result = Result.fromJSON<number, never>(JSON.parse(text)); // SyncResult<number, never>
+
+const optional = Optional.fromJSON<undefined>(JSON.parse(JSON.stringify(some(undefined)))); // Some(undefined)
+```
+
+- If the cause of a `Defect` is an `Error`, its name, message and stack are kept. It comes back as a plain `Error` though, not as an instance of its original class.
+- If you pass something that is not a serialized Result to `Result.fromJSON`, you get a `Defect` with a `TypeError`. `Optional.fromJSON` throws a `TypeError` in that case.
+
+## Iteration
+
+An `Ok` or a `Some` yields its value once. Every other variant yields nothing.
+
+```ts
+import { err, none, ok, some } from 'lonad';
+
+[...ok(1)]; // [1]
+[...err('failed')]; // []
+[...some(1), ...none]; // [1]
+```
+
+## Checking for a Result or an Optional
+
+With `Result.isResult` and `Optional.isOptional` you can check whether a value is a Result or an Optional. This is useful for functions that accept either a plain value or a Result. Both also recognize the async types, which `instanceof Ok` or `instanceof Some` would miss.
+
+```ts
+import { from, ok, Optional, Result, some } from 'lonad';
+
+Result.isResult(ok(1)); // true
+Result.isResult(Result.fromPromise(Promise.resolve(1))); // true
+Result.isResult(some(1)); // false
+Optional.isOptional(from(Promise.resolve(1))); // true
+```
+
+## Types
+
+| Type | Description |
+|---|---|
+| `Result<T, E>` | Any Result, either a `SyncResult` or an `AsyncResult`. |
+| `SyncResult<T, E>`, `Ok`, `Err`, `Defect` | A Result you can read right away, and its three variants. |
+| `AsyncResult<T, E>` | A Result that is still pending. |
+| `Optional<T>` | Any Optional, either a `SyncOptional` or an `AsyncOptional`. |
+| `SyncOptional<T>`, `Some`, `None` | An Optional you can read right away, and its two variants. |
+| `AsyncOptional<T>` | An Optional that is still pending. |
+| `OkOf<R>`, `ErrOf<R>`, `ValueOf<O>` | The value type or error type of a Result, an Optional, their async versions, or a promise of one of them. |
+| `ResultLike`, `OptionalLike` | Everything the chaining methods accept. |
+| `LiftResult`, `LiftOptional`, `ModeResult`, `ModeOptional` | The return types of the methods, which are either sync or async. |
+| `PresentValue<T>` | `T` without `null` and `undefined`, with an Optional unwrapped. This is the type that `from` keeps. |
+| `ResultJSON<T, E>`, `OptionalJSON<T>`, `ErrorJSON` | The shapes that `toJSON` returns. |
+| `UnwrapError`, `NoneError`, `isNoneError` | The errors that lonad throws or creates, and the type guard for `NoneError`. |
+
+## License
+
+MIT

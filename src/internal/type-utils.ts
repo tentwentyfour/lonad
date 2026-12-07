@@ -1,0 +1,43 @@
+export type IsAny<T> = 0 extends 1 & T
+  ? true
+  : false;
+
+export type AnyToUnknown<T> = IsAny<T> extends true
+  ? unknown
+  : T;
+
+export type HasPromiseLike<T> = [Extract<T, PromiseLike<unknown>>] extends [never]
+  ? false
+  : true;
+
+export type IsAsync<T> = IsAny<T> extends true
+  ? false
+  : HasPromiseLike<T>;
+
+export type IfAny<T, Then> = IsAny<T> extends true
+  ? Then
+  : never;
+
+export type AnyOnly<T> = IfAny<T, unknown>;
+
+export type AsyncOnly<T> = IsAsync<T> extends true
+  ? unknown
+  : never;
+
+export type LiftMode<Returned, This = undefined> = IsAny<Returned> extends true
+  ? This
+  : [Returned] extends [never]
+    ? This
+    : ReturnedMode<Returned, This>;
+
+type ReturnedMode<Returned, This> = Returned extends PromiseLike<unknown>
+  ? PromiseLike<unknown>
+  : This;
+
+export type CollectionMode<Members> = IsAsync<Members> extends true
+  ? PromiseLike<unknown>
+  : undefined;
+
+export type ModeValue<V, This> = This extends PromiseLike<unknown>
+  ? Promise<Awaited<V>>
+  : V;

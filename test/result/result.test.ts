@@ -1141,7 +1141,7 @@ describe('Optionals as input', () => {
   });
 
   it('fromNullable unwraps a pending Optional', async () => {
-    expect(await Result.fromNullable(some(5).toAsync(), () => 'missing')).toEqual(ok(5));
+    expect(await Result.fromNullable(Promise.resolve(some(5)), () => 'missing')).toEqual(ok(5));
     expect(await Result.fromNullable(Promise.resolve(none), () => 'missing')).toEqual(err('missing'));
   });
 
@@ -1193,7 +1193,7 @@ describe('Optionals as input', () => {
 
     const result = await Result.all({
       first: ok(1),
-      second: none.toAsync(),
+      second: Promise.resolve(none),
     });
 
     expect(result.isErr() && result.error).toBeInstanceOf(NoneError);

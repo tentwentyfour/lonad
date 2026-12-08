@@ -6,10 +6,9 @@ import {
 
 import type { ErrorJSON } from '#lonad/internal/error-json';
 import type { NoneError } from '#lonad/internal/none-error';
-import type { AsyncOptional } from '#lonad/optional/async-optional';
 import {
   none,
-  type SyncOptional,
+  type Optional,
   some,
 } from '#lonad/optional/optional-core';
 import type { AsyncResult } from '#lonad/result/async-result';
@@ -900,10 +899,6 @@ describe('accepting an Optional', () => {
     expectTypeOf(ok(1).flatMap(() => none)).toEqualTypeOf<SyncResult<never, NoneError>>();
   });
 
-  it('flatMap of an AsyncOptional gives an AsyncResult', () => {
-    expectTypeOf(ok(1).flatMap(() => some('a').toAsync())).toEqualTypeOf<AsyncResult<string, NoneError>>();
-  });
-
   it('orElse, and and zip take an Optional', () => {
     expectTypeOf(err('failed').orElse(() => some(1))).toEqualTypeOf<SyncResult<number, NoneError>>();
     expectTypeOf(ok(1).and(some('a'))).toEqualTypeOf<SyncResult<string, NoneError>>();
@@ -911,10 +906,10 @@ describe('accepting an Optional', () => {
   });
 
   it('OkOf and ErrOf read an Optional', () => {
-    expectTypeOf<OkOf<SyncOptional<number>>>().toEqualTypeOf<number>();
-    expectTypeOf<ErrOf<SyncOptional<number>>>().toEqualTypeOf<NoneError>();
-    expectTypeOf<OkOf<AsyncOptional<number>>>().toEqualTypeOf<number>();
-    expectTypeOf<ErrOf<AsyncOptional<number>>>().toEqualTypeOf<NoneError>();
+    expectTypeOf<OkOf<Optional<number>>>().toEqualTypeOf<number>();
+    expectTypeOf<ErrOf<Optional<number>>>().toEqualTypeOf<NoneError>();
+    expectTypeOf<OkOf<Promise<Optional<number>>>>().toEqualTypeOf<number>();
+    expectTypeOf<ErrOf<Promise<Optional<number>>>>().toEqualTypeOf<NoneError>();
   });
 });
 
@@ -1041,7 +1036,7 @@ describe('a callback that returns a Result', () => {
   });
 
   it('map keeps an Optional as the value', () => {
-    expectTypeOf(result.map(() => some(1))).toEqualTypeOf<SyncResult<SyncOptional<number>, string>>();
+    expectTypeOf(result.map(() => some(1))).toEqualTypeOf<SyncResult<Optional<number>, string>>();
   });
 
   it('tap adds the error of the Result and keeps the value', () => {

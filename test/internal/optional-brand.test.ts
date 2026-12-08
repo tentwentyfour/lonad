@@ -44,10 +44,6 @@ describe('isBrandedOptional', () => {
     expect(isBrandedOptional(none)).toBe(true);
   });
 
-  it('accepts an awaited Optional', async () => {
-    expect(isBrandedOptional(await some(1).toAsync())).toBe(true);
-  });
-
   it.each([
     ok(1),
     {

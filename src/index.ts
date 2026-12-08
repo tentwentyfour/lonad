@@ -1,6 +1,8 @@
 import * as optionalStatics from '#lonad/optional/optional';
-import type { AsyncOptional } from '#lonad/optional/async-optional';
-import type { SyncOptional } from '#lonad/optional/optional-core';
+import type {
+  None,
+  Some,
+} from '#lonad/optional/optional-core';
 import * as resultStatics from '#lonad/result/result';
 import type { AsyncResult } from '#lonad/result/async-result';
 import type { SyncResult } from '#lonad/result/result-core';
@@ -11,7 +13,6 @@ export {
   NoneError,
 } from '#lonad/internal/none-error';
 export { UnwrapError } from '#lonad/internal/unwrap-error';
-export type { AsyncOptional } from '#lonad/optional/async-optional';
 export type {
   AllValues,
   OptionalCollection,
@@ -23,13 +24,11 @@ export {
   some,
   Some,
   type Defined,
-  type LiftOptional,
-  type ModeOptional,
   type OptionalLike,
   type OptionalJSON,
   type OptionalMatcher,
   type PresentValue,
-  type SyncOptional,
+  type PromiseInOptional,
   type ValueOf,
 } from '#lonad/optional/optional-core';
 export type { AsyncResult } from '#lonad/result/async-result';
@@ -57,15 +56,15 @@ export {
 } from '#lonad/result/result-core';
 
 /**
- * Any Optional: a `SyncOptional` or an `AsyncOptional`. Every method works on it, and gives you back a `SyncOptional` or an `AsyncOptional` like the one it was called on.
+ * A value that might be missing: a `Some` holding a value of type `T`, or `None`.
  *
- * @note Use it for a function that takes an Optional and does not care whether it is async. To read the value, `await` it first.
+ * @note `Some` can hold any value except `undefined`, which is missing everywhere and gives `None`. `null` is a value like any other. An Optional is always synchronous: for async work, await first or use a Result.
  * @example
  * function nameOf(user: Optional<User>): Optional<string> {
  *   return user.map((found) => found.name);
  * }
  */
-export type Optional<T> = SyncOptional<T> | AsyncOptional<T>;
+export type Optional<T> = Some<T> | None;
 
 /**
  * Any Result: a `SyncResult` or an `AsyncResult`. Every method works on it, and gives you back a `SyncResult` or an `AsyncResult` like the one it was called on.

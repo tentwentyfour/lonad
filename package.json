@@ -1,7 +1,7 @@
 {
   "name": "lonad",
   "version": "1.0.0",
-  "description": "Typed Result and Optional for TypeScript, sync and async through the same API",
+  "description": "Result and Optional types for TypeScript",
   "type": "module",
   "exports": {
     ".": {

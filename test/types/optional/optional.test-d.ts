@@ -4,7 +4,6 @@ import {
   it,
 } from 'vitest';
 
-import type { AsyncOptional } from '#lonad/optional/async-optional';
 import type {
   AllValues,
   OptionalCollection,
@@ -13,10 +12,10 @@ import * as Optional from '#lonad/optional/optional';
 import {
   from,
   none,
-  type Optional as OptionalEither,
-  type SyncOptional,
+  type Optional as OptionalType,
   type OptionalJSON,
   type OptionalLike,
+  type PromiseInOptional,
   some,
 } from '#lonad/optional/optional-core';
 import type { AsyncResult } from '#lonad/result/async-result';
@@ -32,18 +31,13 @@ declare const anyJSON: OptionalJSON<ReturnType<typeof JSON.parse>>;
 declare const returnAny: () => ReturnType<typeof JSON.parse>;
 declare const result: SyncResult<number>;
 declare const asyncResult: AsyncResult<number, Error>;
-declare const asyncNumber: AsyncOptional<number>;
-declare const pendingText: Promise<SyncOptional<string>>;
-declare const optionalNumber: SyncOptional<number>;
-declare const optionalText: SyncOptional<string>;
-declare const optionalRecord: Record<string, SyncOptional<number>>;
+declare const pendingText: Promise<OptionalType<string>>;
+declare const optionalNumber: OptionalType<number>;
+declare const optionalText: OptionalType<string>;
+declare const optionalRecord: Record<string, OptionalType<number>>;
 declare const optionalJSON: OptionalJSON<number>;
 declare const anything: unknown;
-declare const optionalOrText: SyncOptional<number> | string;
-declare const eitherNumbers: readonly OptionalEither<number>[];
-declare const asyncNumbers: readonly AsyncOptional<number>[];
-
-declare function fetchHours(): Promise<number>;
+declare const optionalOrText: OptionalType<number> | string;
 
 describe('Optional statics', () => {
   it('exposes the same constructors as the core', () => {
@@ -53,28 +47,23 @@ describe('Optional statics', () => {
   });
 
   it('from strips undefined and keeps null', () => {
-    expectTypeOf(Optional.from(maybeText)).toEqualTypeOf<SyncOptional<string>>();
-    expectTypeOf(Optional.from(maybeNullText)).toEqualTypeOf<SyncOptional<string | null>>();
+    expectTypeOf(Optional.from(maybeText)).toEqualTypeOf<OptionalType<string>>();
+    expectTypeOf(Optional.from(maybeNullText)).toEqualTypeOf<OptionalType<string | null>>();
   });
 
   it('fromResult gives an Optional of the value', () => {
-    expectTypeOf(Optional.fromResult(result)).toEqualTypeOf<SyncOptional<number>>();
+    expectTypeOf(Optional.fromResult(result)).toEqualTypeOf<OptionalType<number>>();
   });
 
   it('fromResult strips undefined from the value and keeps null', () => {
-    expectTypeOf(Optional.fromResult(ok<number | null | undefined>(1))).toEqualTypeOf<SyncOptional<number | null>>();
+    expectTypeOf(Optional.fromResult(ok<number | null | undefined>(1))).toEqualTypeOf<OptionalType<number | null>>();
   });
 
-  it('fromResult on an AsyncResult gives an AsyncOptional of the value', () => {
-    expectTypeOf(Optional.fromResult(asyncResult)).toEqualTypeOf<AsyncOptional<number>>();
-  });
+  it('fromResult rejects an AsyncResult', () => {
+    expectTypeOf(Optional.fromResult).toBeCallableWith(result);
 
-  it('fromResult on a Result does not give an AsyncOptional', () => {
-    expectTypeOf(Optional.fromResult(result)).not.toEqualTypeOf<AsyncOptional<number>>();
-  });
-
-  it('awaiting fromResult on an AsyncResult gives an Optional', async () => {
-    expectTypeOf(await Optional.fromResult(asyncResult)).toEqualTypeOf<SyncOptional<number>>();
+    // @ts-expect-error await the AsyncResult first
+    void Optional.fromResult(asyncResult);
   });
 
   it('fromResult rejects something else than a Result', () => {
@@ -87,36 +76,30 @@ describe('Optional statics', () => {
 
 describe('Optional.when', () => {
   it('gives an Optional of the value', () => {
-    expectTypeOf(Optional.when(true, 'a')).toEqualTypeOf<SyncOptional<string>>();
+    expectTypeOf(Optional.when(true, 'a')).toEqualTypeOf<OptionalType<string>>();
   });
 
   it('gives an Optional of what a sync function returns', () => {
-    expectTypeOf(Optional.when(true, () => 1)).toEqualTypeOf<SyncOptional<number>>();
-  });
-
-  it('gives an AsyncOptional of what an async function resolves to', () => {
-    expectTypeOf(Optional.when(true, async () => Promise.resolve(1))).toEqualTypeOf<AsyncOptional<number>>();
-  });
-
-  it('gives an AsyncOptional for a function that returns a promise', () => {
-    expectTypeOf(Optional.when(true, () => Promise.resolve('a'))).toEqualTypeOf<AsyncOptional<string>>();
+    expectTypeOf(Optional.when(true, () => 1)).toEqualTypeOf<OptionalType<number>>();
   });
 
   it('treats undefined and None as missing and keeps null, like from', () => {
-    expectTypeOf(Optional.when(true, maybeText)).toEqualTypeOf<SyncOptional<string>>();
-    expectTypeOf(Optional.when(true, () => maybeText)).toEqualTypeOf<SyncOptional<string>>();
-    expectTypeOf(Optional.when(true, maybeNullText)).toEqualTypeOf<SyncOptional<string | null>>();
-    expectTypeOf(Optional.when(true, () => maybeNullText)).toEqualTypeOf<SyncOptional<string | null>>();
-    expectTypeOf(Optional.when(true, optionalNumber)).toEqualTypeOf<SyncOptional<number>>();
-    expectTypeOf(Optional.when(true, () => optionalNumber)).toEqualTypeOf<SyncOptional<number>>();
+    expectTypeOf(Optional.when(true, maybeText)).toEqualTypeOf<OptionalType<string>>();
+    expectTypeOf(Optional.when(true, () => maybeText)).toEqualTypeOf<OptionalType<string>>();
+    expectTypeOf(Optional.when(true, maybeNullText)).toEqualTypeOf<OptionalType<string | null>>();
+    expectTypeOf(Optional.when(true, () => maybeNullText)).toEqualTypeOf<OptionalType<string | null>>();
+    expectTypeOf(Optional.when(true, optionalNumber)).toEqualTypeOf<OptionalType<number>>();
+    expectTypeOf(Optional.when(true, () => optionalNumber)).toEqualTypeOf<OptionalType<number>>();
   });
 
-  it('gives an AsyncOptional for a promise value', () => {
-    expectTypeOf(Optional.when(true, pendingText)).toEqualTypeOf<AsyncOptional<string>>();
+  it('gives a PromiseInOptional for a promise, an async function or a function that returns a promise', () => {
+    expectTypeOf(Optional.when(true, pendingText)).toEqualTypeOf<PromiseInOptional>();
+    expectTypeOf(Optional.when(true, async () => Promise.resolve(1))).toEqualTypeOf<PromiseInOptional>();
+    expectTypeOf(Optional.when(true, () => Promise.resolve('a'))).toEqualTypeOf<PromiseInOptional>();
   });
 
   it('requires a boolean condition', () => {
-    expectTypeOf(Optional.when(true, 1)).toEqualTypeOf<SyncOptional<number>>();
+    expectTypeOf(Optional.when(true, 1)).toEqualTypeOf<OptionalType<number>>();
 
     // @ts-expect-error the condition is a boolean
     Optional.when('yes', 1);
@@ -128,53 +111,41 @@ describe('Optional.all', () => {
     expectTypeOf(Optional.all([
       optionalNumber,
       optionalText,
-    ])).toEqualTypeOf<SyncOptional<[number, string]>>();
+    ])).toEqualTypeOf<OptionalType<[number, string]>>();
   });
 
   it('gives an Optional of a record of the values', () => {
     expectTypeOf(Optional.all({
       count: optionalNumber,
       label: optionalText,
-    })).toEqualTypeOf<SyncOptional<{
+    })).toEqualTypeOf<OptionalType<{
       count: number;
       label: string;
     }>>();
   });
 
   it('gives an Optional of an empty tuple for an empty tuple', () => {
-    expectTypeOf(Optional.all([])).toEqualTypeOf<SyncOptional<[]>>();
-  });
-
-  it('gives an AsyncOptional for a pending tuple member', () => {
-    expectTypeOf(Optional.all([
-      optionalNumber,
-      asyncNumber,
-    ])).toEqualTypeOf<AsyncOptional<[number, number]>>();
-  });
-
-  it('gives an AsyncOptional for a promise member of a record', () => {
-    expectTypeOf(Optional.all({
-      count: optionalNumber,
-      label: pendingText,
-    })).toEqualTypeOf<AsyncOptional<{
-      count: number;
-      label: string;
-    }>>();
+    expectTypeOf(Optional.all([])).toEqualTypeOf<OptionalType<[]>>();
   });
 
   it('rejects a member that is not an Optional', () => {
-    expectTypeOf(Optional.all([optionalNumber])).toEqualTypeOf<SyncOptional<[number]>>();
+    expectTypeOf(Optional.all([optionalNumber])).toEqualTypeOf<OptionalType<[number]>>();
 
     // @ts-expect-error a number is not an Optional
     void Optional.all([1]);
   });
-});
 
-describe('keeping the types of a then written inside the collection', () => {
-  it('works for all, first and values', () => {
-    expectTypeOf(Optional.all([fetchHours().then((hours) => some(hours))])).toEqualTypeOf<AsyncOptional<[number]>>();
-    expectTypeOf(Optional.first([fetchHours().then((hours) => some(hours))])).toEqualTypeOf<AsyncOptional<number>>();
-    expectTypeOf(Optional.values([fetchHours().then((hours) => some(hours))])).toEqualTypeOf<Promise<number[]>>();
+  it('rejects a promise member, in all, first and values', () => {
+    expectTypeOf(Optional.all([optionalNumber])).toEqualTypeOf<OptionalType<[number]>>();
+
+    // @ts-expect-error a promise is not an Optional
+    void Optional.all([pendingText]);
+    // @ts-expect-error a promise is not an Optional
+    void Optional.all({ label: pendingText });
+    // @ts-expect-error a promise is not an Optional
+    void Optional.first([pendingText]);
+    // @ts-expect-error a promise is not an Optional
+    void Optional.values([pendingText]);
   });
 });
 
@@ -183,18 +154,11 @@ describe('Optional.first', () => {
     expectTypeOf(Optional.first([
       optionalNumber,
       optionalText,
-    ])).toEqualTypeOf<SyncOptional<number | string>>();
-  });
-
-  it('gives an AsyncOptional for a pending member', () => {
-    expectTypeOf(Optional.first([
-      optionalNumber,
-      asyncNumber,
-    ])).toEqualTypeOf<AsyncOptional<number>>();
+    ])).toEqualTypeOf<OptionalType<number | string>>();
   });
 
   it('rejects a record', () => {
-    expectTypeOf(Optional.first([optionalNumber])).toEqualTypeOf<SyncOptional<number>>();
+    expectTypeOf(Optional.first([optionalNumber])).toEqualTypeOf<OptionalType<number>>();
 
     // @ts-expect-error first takes a list, not a record
     void Optional.first(optionalRecord);
@@ -215,42 +179,30 @@ describe('Optional.values', () => {
       optionalText,
     ])).toEqualTypeOf<(number | string)[]>();
   });
-
-  it('gives a promise of an array for a pending member', () => {
-    expectTypeOf(Optional.values([
-      optionalNumber,
-      asyncNumber,
-    ])).toEqualTypeOf<Promise<number[]>>();
-  });
-
-  it('gives an array or a promise of one for an array that might hold pending members', () => {
-    expectTypeOf(Optional.values(eitherNumbers)).toEqualTypeOf<number[] | Promise<number[]>>();
-    expectTypeOf(Optional.values(asyncNumbers)).toEqualTypeOf<number[] | Promise<number[]>>();
-  });
 });
 
 describe('Optional.fromJSON', () => {
   it('gives an Optional of the value', () => {
-    expectTypeOf(Optional.fromJSON(optionalJSON)).toEqualTypeOf<SyncOptional<number>>();
+    expectTypeOf(Optional.fromJSON(optionalJSON)).toEqualTypeOf<OptionalType<number>>();
   });
 
   it('accepts what toJSON returns', () => {
-    expectTypeOf(Optional.fromJSON(optionalNumber.toJSON())).toEqualTypeOf<SyncOptional<number>>();
+    expectTypeOf(Optional.fromJSON(optionalNumber.toJSON())).toEqualTypeOf<OptionalType<number>>();
   });
 });
 
 describe('OptionalCollection and AllValues', () => {
-  it('collects Optionals, AsyncOptionals and promises of an Optional', () => {
+  it('collects Optionals and Results', () => {
     expectTypeOf<OptionalCollection>().toEqualTypeOf<readonly OptionalLike[] | Readonly<Record<PropertyKey, OptionalLike>>>();
   });
 
   it('maps a tuple to the tuple of its values', () => {
-    expectTypeOf<AllValues<readonly [SyncOptional<number>, AsyncOptional<string>]>>().toEqualTypeOf<[number, string]>();
+    expectTypeOf<AllValues<readonly [OptionalType<number>, OptionalType<string>]>>().toEqualTypeOf<[number, string]>();
   });
 
   it('maps a record to the record of its values', () => {
     expectTypeOf<AllValues<{
-      readonly count: SyncOptional<number>;
+      readonly count: OptionalType<number>;
     }>>().toEqualTypeOf<{
       count: number;
     }>();
@@ -262,14 +214,14 @@ describe('Results as members', () => {
     expectTypeOf(Optional.all([
       some(1),
       ok('a'),
-    ])).toEqualTypeOf<SyncOptional<[number, string]>>();
+    ])).toEqualTypeOf<OptionalType<[number, string]>>();
   });
 
   it('first and values take the value types of Ok members', () => {
     expectTypeOf(Optional.first([
       ok(1),
       some('a'),
-    ])).toEqualTypeOf<SyncOptional<number | string>>();
+    ])).toEqualTypeOf<OptionalType<number | string>>();
     expectTypeOf(Optional.values([
       ok(1),
       some('a'),
@@ -279,56 +231,56 @@ describe('Results as members', () => {
 
 describe('any becomes unknown', () => {
   it('turns any into unknown for the statics', () => {
-    expectTypeOf(Optional.when(true, anyValue)).toEqualTypeOf<SyncOptional<unknown>>();
-    expectTypeOf(Optional.when(true, returnAny)).toEqualTypeOf<SyncOptional<unknown>>();
-    expectTypeOf(Optional.fromJSON(anyJSON)).toEqualTypeOf<SyncOptional<unknown>>();
-    expectTypeOf(Optional.fromResult(ok(anyValue))).toEqualTypeOf<SyncOptional<unknown>>();
+    expectTypeOf(Optional.when(true, anyValue)).toEqualTypeOf<OptionalType<unknown>>();
+    expectTypeOf(Optional.when(true, returnAny)).toEqualTypeOf<OptionalType<unknown>>();
+    expectTypeOf(Optional.fromJSON(anyJSON)).toEqualTypeOf<OptionalType<unknown>>();
+    expectTypeOf(Optional.fromResult(ok(anyValue))).toEqualTypeOf<OptionalType<unknown>>();
     expectTypeOf(Optional.values([some(1), anyValue])).toEqualTypeOf<unknown[]>();
   });
 });
 
 describe('Optional.isOptional', () => {
-  it('narrows unknown to a settled or async Optional', () => {
+  it('narrows unknown to an Optional', () => {
     if (Optional.isOptional(anything)) {
-      expectTypeOf(anything).toEqualTypeOf<SyncOptional<unknown> | AsyncOptional<unknown>>();
+      expectTypeOf(anything).toEqualTypeOf<OptionalType<unknown>>();
     }
   });
 
   it('keeps the Optional member of a union', () => {
     if (Optional.isOptional(optionalOrText)) {
-      expectTypeOf(optionalOrText).toEqualTypeOf<SyncOptional<number>>();
+      expectTypeOf(optionalOrText).toEqualTypeOf<OptionalType<number>>();
     } else {
       expectTypeOf(optionalOrText).toEqualTypeOf<string>();
     }
   });
 });
 
-function converted<T>(source: SyncResult<T>): SyncOptional<T> {
+function converted<T>(source: SyncResult<T>): OptionalType<T> {
   return Optional.fromResult(source);
 }
 
-function held<T>(condition: boolean, value: T): SyncOptional<T> {
+function held<T>(condition: boolean, value: T): OptionalType<T> {
   return Optional.when(condition, value);
 }
 
-function computed<T>(condition: boolean, compute: () => T): SyncOptional<T> {
+function computed<T>(condition: boolean, compute: () => T): OptionalType<T> {
   return Optional.when(condition, compute);
 }
 
-function restored<T>(json: OptionalJSON<T>): SyncOptional<T> {
+function restored<T>(json: OptionalJSON<T>): OptionalType<T> {
   return Optional.fromJSON(json);
 }
 
-function combined<T>(optionals: readonly SyncOptional<T>[]): SyncOptional<T[]> {
+function combined<T>(optionals: readonly OptionalType<T>[]): OptionalType<T[]> {
   return Optional.all(optionals);
 }
 
 describe('generic code', () => {
   it('keeps a type parameter through the statics', () => {
-    expectTypeOf(converted(result)).toEqualTypeOf<SyncOptional<number>>();
-    expectTypeOf(held(true, 1)).toEqualTypeOf<SyncOptional<number>>();
-    expectTypeOf(computed(true, () => 1)).toEqualTypeOf<SyncOptional<number>>();
-    expectTypeOf(restored(optionalJSON)).toEqualTypeOf<SyncOptional<number>>();
-    expectTypeOf(combined([optionalNumber])).toEqualTypeOf<SyncOptional<number[]>>();
+    expectTypeOf(converted(result)).toEqualTypeOf<OptionalType<number>>();
+    expectTypeOf(held(true, 1)).toEqualTypeOf<OptionalType<number>>();
+    expectTypeOf(computed(true, () => 1)).toEqualTypeOf<OptionalType<number>>();
+    expectTypeOf(restored(optionalJSON)).toEqualTypeOf<OptionalType<number>>();
+    expectTypeOf(combined([optionalNumber])).toEqualTypeOf<OptionalType<number[]>>();
   });
 });

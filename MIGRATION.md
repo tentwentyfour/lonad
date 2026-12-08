@@ -7,7 +7,7 @@ Lonad 1.0 is a rewrite. The ideas behind it are the same, but most names have ch
 - **ESM only** - Lonad 1.0 only ships ES modules and requires Node 22.12 or later. On those versions, CommonJS code can still load it with `require('lonad')`. The browser bundle has been removed, so please use a bundler instead.
 - **No curried statics** - `Optional.map(fn)`, `Result.getOrElse(0)` and the other curried statics have been removed. Use an arrow function instead, for example `optionals.map((optional) => optional.map(fn))`.
 - **No `new`** - You create values with `some`, `none`, `from`, `ok` and `err`, or with the same functions on `Optional` and `Result`. The classes `Some`, `None`, `Ok`, `Err` and `Defect` are still exported, but only for `instanceof` checks and types.
-- **Type guards are methods** - `isOk`, `isError`, `isAborted`, `valuePresent` and `valueAbsent` used to be properties. They are now methods that narrow the type: `isOk()`, `isErr()`, `isDefect()`, `isSome()` and `isNone()`. The statics `Optional.isSome(optional)` and `Optional.isNone(optional)` become `optional.isSome()` and `optional.isNone()`. `Result.isResult` and `Optional.isOptional` are still there, and now also recognize an `AsyncResult` and an `AsyncOptional`.
+- **Type guards are methods** - `isOk`, `isError`, `isAborted`, `valuePresent` and `valueAbsent` used to be properties. They are now methods that narrow the type: `isOk()`, `isErr()`, `isDefect()`, `isSome()` and `isNone()`. The statics `Optional.isSome(optional)` and `Optional.isNone(optional)` become `optional.isSome()` and `optional.isNone()`. `Result.isResult` and `Optional.isOptional` are still there, and `Result.isResult` now also recognizes an `AsyncResult`.
 
 ## Result
 
@@ -23,7 +23,7 @@ Lonad 1.0 is a rewrite. The ideas behind it are the same, but most names have ch
 
 In 0.3, `Result<T>` had no type for its error. In 1.0, `Result<T, E>` has one, and if you leave it out, it defaults to `unknown`.
 
-Just like in 0.3, `Result<T, E>` is either a `SyncResult` or an `AsyncResult`, so a function that takes a `Result` still works with both. Every method gives you back the same kind it was called on. The type guards (`isOk()`, …) are only available on a `SyncResult`, so if a sync function of yours returns a `Result`, change its return type to `SyncResult` to keep reading it without `await`. Optional now works the same way: an `Optional<T>` is either a `SyncOptional<T>` or an `AsyncOptional<T>`.
+Just like in 0.3, `Result<T, E>` is either a `SyncResult` or an `AsyncResult`, so a function that takes a `Result` still works with both. Every method gives you back the same kind it was called on. The type guards (`isOk()`, …) are only available on a `SyncResult`, so if a sync function of yours returns a `Result`, change its return type to `SyncResult` to keep reading it without `await`. Just like in 0.3, an `Optional<T>` is always sync. It is either a `Some<T>` or `None`.
 
 ### Aborted becomes Defect
 
@@ -182,9 +182,9 @@ In tests, `await chain.toPromise().catch((error) => error)` becomes `(await chai
 |---|---|---|
 | `Optional.Some(value)`, `new Some(value)` | `some(value)` or `Optional.some(value)` | `some(undefined)` gives you `None`, and `some(null)` a `Some` holding `null`. |
 | `Optional.None()`, `new None()` | `none` or `Optional.none` | `none` is now a frozen value, not a function. |
-| `Optional.fromNullable(value)` | `from(value)` or `Optional.from(value)` | Only `undefined` gives you `None`; `null` is now kept as a value. If you pass an Optional, it is returned as it is, and a promise gives you an `AsyncOptional`. |
+| `Optional.fromNullable(value)` | `from(value)` or `Optional.from(value)` | Only `undefined` gives you `None`; `null` is now kept as a value. If you pass an Optional, it is returned as it is. A promise throws a `TypeError` and has to be awaited first. |
 | `Optional.when(truthy, value)` | `Optional.when(condition, value)` or `Optional.when(condition, () => value)` | `condition` must be a `boolean`, so write `Boolean(value)` if you want a truthy check. If you pass a function, it is only called when the condition is `true`. Just like with `from`, `undefined` becomes `None`. |
-| `Optional.first(optionals)`, `Optional.all(optionals)` | `Optional.first`, `Optional.all` | `all` now also takes a record. If one of the members is pending, both become async. |
+| `Optional.first(optionals)`, `Optional.all(optionals)` | `Optional.first`, `Optional.all` | `all` now also takes a record. A promise member throws a `TypeError`. |
 | `Optional.fromParsedJson(json)` | `Optional.fromJSON(json)` | Throws a `TypeError` for an invalid object. |
 
 ### Missing values
@@ -197,9 +197,9 @@ So please go through every place where `null` used to mean missing, for example 
 
 | 0.3 | 1.0 | What changed |
 |---|---|---|
-| `map`, `transform` | `map` | If the callback returns `undefined`, you get `None`, but `null` is kept. A returned Optional replaces the one you called `map` on. |
+| `map`, `transform` | `map` | If the callback returns `undefined`, you get `None`, but `null` is kept. A returned Optional replaces the one you called `map` on. Returning a promise throws a `TypeError`. In 0.3 it returned a `Some` holding the promise. |
 | `nullableMap` | `map` | `null` is kept as a value. |
-| `flatMap` | `flatMap` | The callback must return an Optional (or a Result, one of their async versions, or a promise of one). If your callback returned a plain value, use `map` instead. |
+| `flatMap` | `flatMap` | The callback must return an Optional or a Result. If your callback returned a plain value, use `map` instead. |
 | `property(key)`, `nullableProperty(key)` | `prop(key)` | An `undefined` property gives you `None`, and `null` is kept as a value. |
 | `optionalProperty(key)` | `prop(key).unwrapOr(undefined)` | |
 | `or(optional)` | `or(optional)` | |
@@ -215,13 +215,24 @@ So please go through every place where `null` used to mean missing, for example 
 | `match({ Some, None })` | `match({ some, none })` | The keys are now lower-case, and both handlers are required. |
 | `valuePresent`, `valueAbsent` | `isSome()`, `isNone()` | These are now methods, not properties. |
 
-New in 1.0 are `okOr`, `okOrElse`, `and`, `zip`, `xor`, `toNullable`, `toUndefined`, `toJSON`, `Optional.fromResult`, `Optional.values`, iteration and `AsyncOptional`.
+New in 1.0 are `okOr`, `okOrElse`, `and`, `zip`, `xor`, `toNullable`, `toUndefined`, `toJSON`, `Optional.fromResult`, `Optional.values` and iteration.
 
 ### Throwing callbacks
 
-Just like in 0.3, an Optional does not catch a callback that throws. If a callback returns a promise that rejects, the `AsyncOptional` rejects as well. If a throw has to become a `Defect`, convert the Optional to a Result with `okOr` or `okOrElse` and continue from there.
+Just like in 0.3, an Optional does not catch a callback that throws. If a throw has to become a `Defect`, convert the Optional to a Result with `okOr` or `okOrElse` and continue from there.
 
-One thing has changed though: an `async` callback in `tap` no longer runs in the background. In 0.3, `optional.tap(async (value) => notify(value))` returned the Optional right away, and let the promise run on its own. In 1.0, the promise turns the chain into an `AsyncOptional` that waits for it, and if the promise rejects, the `AsyncOptional` rejects too. So either await the chain, or, if the work has to stay in the background, handle the rejection inside the callback:
+### Promises
+
+Just like in 0.3, an Optional is always sync. The difference is how promises are handled. In 0.3, `some(id).map(async (found) => load(found))` returned a `Some` holding the promise. In 1.0 this throws a `TypeError`, just like passing a promise to `from` or `Optional.when`. An `async` callback throws even if the Optional is `None`. Most of these cases are already caught by TypeScript.
+
+To fix this, `await` the promise before passing it to the Optional, or convert the Optional to a Result using `okOr` and run the async step there:
+
+```ts
+const profile = from(await fetchProfile(id));
+const city = from(user.address).okOr(new MissingAddress()).map(async (address) => lookupCity(address));
+```
+
+The same applies to `tap`. In 0.3, `optional.tap(async (value) => notify(value))` returned the Optional right away and let the promise run in the background. In 1.0, the `async` callback throws a `TypeError`. If the work has to run in the background, start it in a regular function and handle the rejection there:
 
 ```ts
 optional.tap((value) => {
@@ -233,7 +244,7 @@ optional.tap((value) => {
 
 Just like in 0.3, a Result method that takes another Result also accepts an Optional, so `ok(id).flatMap((found) => from(cache.get(found)))` works. A `None` now becomes an `Err` with a `NoneError` instead of an `Err` with `undefined`, which means you can recover it with `recoverIf(isNoneError, fn)`.
 
-Optional methods accept Results in the same way. An `Ok` becomes a `Some`, and an `Err` or a `Defect` becomes `None`.
+Optional methods accept Results in the same way. An `Ok` becomes a `Some` and an `Err` becomes `None`. A `Defect` throws its cause, since an Optional does not catch errors. An `AsyncResult` throws a `TypeError` and has to be awaited first.
 
 ## TypeScript
 

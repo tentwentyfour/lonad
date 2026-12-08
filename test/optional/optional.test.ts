@@ -6,7 +6,6 @@ import {
 } from 'vitest';
 
 import { isFunction } from '#lonad/internal/is-function';
-import { PendingOptional } from '#lonad/optional/async-optional';
 import {
   all,
   first,
@@ -29,9 +28,7 @@ import {
   ok,
 } from '#lonad/result/result-core';
 
-function pendingForever(): Promise<Some<number>> {
-  return new Promise(() => undefined);
-}
+const PROMISE_IN_OPTIONAL = new TypeError('An Optional cannot hold a promise: await it first, or use a Result');
 
 function callStatic(name: string, parameter: unknown): unknown {
   const method: unknown = Reflect.get(Optional, name);
@@ -101,58 +98,6 @@ describe('fromResult', () => {
   });
 });
 
-describe('fromResult with an AsyncResult', () => {
-  const cause = new Error('boom');
-
-  it('returns a PendingOptional', async () => {
-    const optional = fromResult(ok(1).map((value) => Promise.resolve(value)));
-
-    expect(optional).toBeInstanceOf(PendingOptional);
-    expect(await optional).toEqual(some(1));
-  });
-
-  it('resolves to a Some of the value of an Ok', async () => {
-    expect(await fromResult(ok(1).map((value) => Promise.resolve(value)))).toEqual(some(1));
-  });
-
-  it('keeps a null value of an Ok', async () => {
-    const optional = await fromResult(ok(null).map((value) => Promise.resolve(value)));
-
-    expect(optional.isSome()).toBe(true);
-    expect(optional.unwrap()).toBeNull();
-  });
-
-  it('resolves to None for an Ok of undefined', async () => {
-    expect(await fromResult(ok(undefined).map((value) => Promise.resolve(value)))).toEqual(none);
-  });
-
-  it('resolves to None for an Err', async () => {
-    expect(await fromResult(ok(1).flatMap(() => Promise.resolve(err('failure'))))).toEqual(none);
-  });
-
-  it('rejects with the cause of a Defect', async () => {
-    await expect(fromResult(ok(1).flatMap(() => Promise.resolve(defect(cause))))).rejects.toBe(cause);
-  });
-
-  it('rejects with the cause of a chain that became a Defect', async () => {
-    const result = ok(1).map(() => Promise.reject(cause));
-
-    await expect(fromResult(result)).rejects.toBe(cause);
-  });
-
-  it('keeps chaining on the PendingOptional', async () => {
-    const optional = fromResult(ok(2).map((value) => Promise.resolve(value))).map((value) => value * 2);
-
-    expect(optional).toBeInstanceOf(PendingOptional);
-    expect(await optional).toEqual(some(4));
-  });
-
-  it('stays settled for a settled Result', () => {
-    expect(fromResult(ok(1))).not.toBeInstanceOf(PendingOptional);
-    expect(fromResult(err('failure'))).not.toBeInstanceOf(PendingOptional);
-  });
-});
-
 describe('when', () => {
   const cause = new Error('boom');
 
@@ -170,23 +115,31 @@ describe('when', () => {
     expect(when(true, some('a'))).toEqual(some('a'));
   });
 
-  it('keeps null, like from', async () => {
+  it('keeps null, like from', () => {
     expect(when(true, null)).toEqual(some(null));
     expect(when(true, () => null)).toEqual(some(null));
-    expect(await when(true, async () => Promise.resolve(null))).toEqual(some(null));
   });
 
-  it('returns None when the function returns a missing value', async () => {
+  it('returns None when the function returns a missing value', () => {
     expect(when(true, () => undefined)).toBe(none);
     expect(when(true, () => none)).toBe(none);
-    expect(await when(true, async () => Promise.resolve(undefined))).toEqual(none);
   });
 
-  it('waits for a promise value, like from', async () => {
-    const optional = when(true, Promise.resolve('a'));
+  it('throws a TypeError for a promise, whether the condition holds or not', () => {
+    expect(() => when(true, Promise.resolve('a'))).toThrow(PROMISE_IN_OPTIONAL);
+    expect(() => when(false, Promise.resolve('a'))).toThrow(PROMISE_IN_OPTIONAL);
+  });
 
-    expect(optional).toBeInstanceOf(PendingOptional);
-    expect(await optional).toEqual(some('a'));
+  it('throws a TypeError for an async function, whether the condition holds or not', () => {
+    const compute = vi.fn<() => Promise<number>>();
+
+    expect(() => when(true, async () => compute())).toThrow(PROMISE_IN_OPTIONAL);
+    expect(() => when(false, async () => compute())).toThrow(PROMISE_IN_OPTIONAL);
+    expect(compute).not.toHaveBeenCalled();
+  });
+
+  it('throws a TypeError for a function that returns a promise', () => {
+    expect(() => when(true, () => Promise.resolve(1))).toThrow(PROMISE_IN_OPTIONAL);
   });
 
   it('calls a function when the condition holds', () => {
@@ -203,35 +156,8 @@ describe('when', () => {
     expect(compute).not.toHaveBeenCalled();
   });
 
-  it('returns a PendingOptional for an async function when the condition holds', async () => {
-    const optional = when(true, async () => Promise.resolve(1));
-
-    expect(optional).toBeInstanceOf(PendingOptional);
-    expect(await optional).toEqual(some(1));
-  });
-
-  it('returns a PendingOptional for a function that returns a promise', async () => {
-    const optional = when(true, () => Promise.resolve(1));
-
-    expect(optional).toBeInstanceOf(PendingOptional);
-    expect(await optional).toEqual(some(1));
-  });
-
-  it('returns a pending None for an async function when the condition does not hold', async () => {
-    const compute = vi.fn<() => Promise<number>>();
-    const optional = when(false, async () => compute());
-
-    expect(optional).toBeInstanceOf(PendingOptional);
-    expect(await optional).toEqual(none);
-    expect(compute).not.toHaveBeenCalled();
-  });
-
-  it('returns a settled None for a plain function that returns a promise when the condition does not hold', () => {
+  it('returns None for a plain function that returns a promise when the condition does not hold, which cannot be detected', () => {
     expect(when(false, () => Promise.resolve(1))).toBe(none);
-  });
-
-  it('rejects when an async function rejects', async () => {
-    await expect(when(true, async () => Promise.reject(cause))).rejects.toBe(cause);
   });
 
   it('throws what a function throws', () => {
@@ -242,8 +168,6 @@ describe('when', () => {
 });
 
 describe('all', () => {
-  const cause = new Error('boom');
-
   it('returns a Some of the values of a tuple', () => {
     expect(all([
       some(1),
@@ -304,48 +228,18 @@ describe('all', () => {
     ])).toThrow(TypeError);
   });
 
-  it('returns a PendingOptional when a member is pending', async () => {
-    const combined = all([
+  it('throws a TypeError for a promise member', () => {
+    expect(() => callStatic('all', [
       some(1),
-      some('a').toAsync(),
-    ]);
-
-    expect(combined).toBeInstanceOf(PendingOptional);
-    expect(await combined).toEqual(some([
-      1,
-      'a',
-    ]));
+      Promise.resolve(some(2)),
+    ])).toThrow(PROMISE_IN_OPTIONAL);
   });
 
-  it('accepts promises of an Optional and keeps the record keys', async () => {
-    expect(await all({
-      first: Promise.resolve(some(1)),
-      second: some(2),
-    })).toEqual(some({
-      first: 1,
-      second: 2,
-    }));
-  });
-
-  it('resolves to None when a pending member is None', async () => {
-    expect(await all([
-      some(1),
-      none.toAsync(),
-    ])).toEqual(none);
-  });
-
-  it('rejects with a TypeError for a pending non-Optional member', async () => {
-    await expect(callStatic('all', [
-      some(1),
-      Promise.resolve(1),
-    ])).rejects.toBeInstanceOf(TypeError);
-  });
-
-  it('rejects when a member rejects', async () => {
-    await expect(all([
-      some(1),
-      Promise.reject(cause),
-    ])).rejects.toBe(cause);
+  it('does not check the members after the first None', () => {
+    expect(callStatic('all', [
+      none,
+      Promise.resolve(some(2)),
+    ])).toBe(none);
   });
 
   it('checks the symbol keys of a record', () => {
@@ -356,18 +250,9 @@ describe('all', () => {
       [key]: none,
     })).toBe(none);
   });
-
-  it('does not wait for the members after the first None', async () => {
-    expect(await all([
-      none.toAsync(),
-      pendingForever(),
-    ])).toEqual(none);
-  });
 });
 
 describe('first', () => {
-  const cause = new Error('boom');
-
   it('returns the first Some in member order', () => {
     const second = some(2);
 
@@ -410,50 +295,22 @@ describe('first', () => {
     ])).toThrow(TypeError);
   });
 
-  it('returns a PendingOptional when a member is pending', async () => {
-    const found = first([
-      none.toAsync(),
-      Promise.resolve(some(2)),
-      some(3),
-    ]);
-
-    expect(found).toBeInstanceOf(PendingOptional);
-    expect(await found).toEqual(some(2));
-  });
-
-  it('resolves to None when no pending member is a Some', async () => {
-    expect(await first([
+  it('throws a TypeError for a promise member', () => {
+    expect(() => callStatic('first', [
       none,
-      none.toAsync(),
-    ])).toEqual(none);
+      Promise.resolve(some(2)),
+    ])).toThrow(PROMISE_IN_OPTIONAL);
   });
 
-  it('rejects with a TypeError for a pending non-Optional member', async () => {
-    await expect(callStatic('first', [Promise.resolve(1)])).rejects.toBeInstanceOf(TypeError);
-  });
-
-  it('rejects when a member rejects', async () => {
-    await expect(first([Promise.reject(cause)])).rejects.toBe(cause);
-  });
-
-  it('does not wait for the members after the first Some', async () => {
-    expect(await first([
-      some(1).toAsync(),
-      pendingForever(),
-    ])).toEqual(some(1));
-  });
-
-  it('ignores a member that rejects after the first Some', async () => {
-    expect(await first([
+  it('does not check the members after the first Some', () => {
+    expect(callStatic('first', [
       some(1),
-      Promise.reject(cause),
+      Promise.resolve(some(2)),
     ])).toEqual(some(1));
   });
 });
 
 describe('values', () => {
-  const cause = new Error('boom');
-
   it('returns the values of the Somes in order', () => {
     expect(values([
       some(1),
@@ -487,28 +344,11 @@ describe('values', () => {
     expect(() => callStatic('values', [1])).toThrow(TypeError);
   });
 
-  it('returns a promise when a member is pending', async () => {
-    const collected = values([
+  it('throws a TypeError for a promise member', () => {
+    expect(() => callStatic('values', [
       some(1),
       Promise.resolve(some(2)),
-      none.toAsync(),
-      some(4).toAsync(),
-    ]);
-
-    expect(collected).toBeInstanceOf(Promise);
-    expect(await collected).toEqual([
-      1,
-      2,
-      4,
-    ]);
-  });
-
-  it('rejects with a TypeError for a pending non-Optional member', async () => {
-    await expect(callStatic('values', [Promise.resolve(1)])).rejects.toBeInstanceOf(TypeError);
-  });
-
-  it('rejects when a member rejects', async () => {
-    await expect(values([Promise.reject(cause)])).rejects.toBe(cause);
+    ])).toThrow(PROMISE_IN_OPTIONAL);
   });
 });
 
@@ -596,16 +436,6 @@ describe('Results as members', () => {
     })).toThrow(cause);
   });
 
-  it('all waits for an AsyncResult member', async () => {
-    expect(await all([
-      some(1),
-      ok(2).toAsync(),
-    ])).toEqual(some([
-      1,
-      2,
-    ]));
-  });
-
   it('first takes the first Ok or Some', () => {
     expect(first([
       err('failed'),
@@ -637,21 +467,20 @@ describe('Results as members', () => {
     expect(fromResult(err('failed'))).toBe(none);
     expect(() => fromResult(defect(cause))).toThrow(cause);
   });
+
+  it('fromResult throws a TypeError for an AsyncResult', () => {
+    expect(() => callStatic('fromResult', ok(1).toAsync())).toThrow(PROMISE_IN_OPTIONAL);
+  });
+
+  it('all throws a TypeError for an AsyncResult member', () => {
+    expect(() => callStatic('all', [ok(1).toAsync()])).toThrow(PROMISE_IN_OPTIONAL);
+  });
 });
 
 describe('isOptional', () => {
   it('accepts Some and None', () => {
     expect(Optional.isOptional(some(1))).toBe(true);
     expect(Optional.isOptional(none)).toBe(true);
-  });
-
-  it('accepts an AsyncOptional', () => {
-    expect(Optional.isOptional(from(Promise.resolve(1)))).toBe(true);
-    expect(Optional.isOptional(some(1).map((value) => Promise.resolve(value)))).toBe(true);
-  });
-
-  it('accepts what awaiting an Optional gives', async () => {
-    expect(Optional.isOptional(await from(Promise.resolve(1)))).toBe(true);
   });
 
   it('rejects Results, promises and plain values', () => {

@@ -8,7 +8,7 @@ import type { NoneError } from '#lonad/internal/none-error';
 import {
   from,
   none,
-  type SyncOptional,
+  type Optional,
   type PresentValue,
   some,
 } from '#lonad/optional/optional-core';
@@ -447,7 +447,7 @@ describe('Optionals as input', () => {
 
   it('fromNullable of a promise gives an AsyncResult', () => {
     expectTypeOf(Result.fromNullable(Promise.resolve(from(5)), () => 'missing' as const)).toEqualTypeOf<AsyncResult<number, 'missing'>>();
-    expectTypeOf(Result.fromNullable(some(5).toAsync(), () => 'missing' as const)).toEqualTypeOf<AsyncResult<number, 'missing'>>();
+    expectTypeOf(Result.fromNullable(Promise.resolve(some(5)), () => 'missing' as const)).toEqualTypeOf<AsyncResult<number, 'missing'>>();
   });
 
   it('fromNullable keeps a Result as a value', () => {
@@ -457,7 +457,7 @@ describe('Optionals as input', () => {
   it('PresentValue strips undefined, keeps null and unwraps Optionals', () => {
     expectTypeOf<PresentValue<string | undefined>>().toEqualTypeOf<string>();
     expectTypeOf<PresentValue<string | null>>().toEqualTypeOf<string | null>();
-    expectTypeOf<PresentValue<SyncOptional<number>>>().toEqualTypeOf<number>();
+    expectTypeOf<PresentValue<Optional<number>>>().toEqualTypeOf<number>();
   });
 
   it('all, any and partition take Optional members', () => {

@@ -1393,16 +1393,13 @@ describe('accepting an Optional', () => {
     expect(err('failed').orElse(() => some(3))).toEqual(ok(3));
   });
 
-  it('flatMap converts an AsyncOptional and a promise of an Optional', async () => {
-    expect(await ok(1).flatMap(() => some(2).toAsync())).toEqual(ok(2));
+  it('flatMap converts a promise of an Optional', async () => {
     expect(await ok(1).flatMap(async () => Promise.resolve(some(3)))).toEqual(ok(3));
     expectNoneError(await ok(1).flatMap(async () => Promise.resolve(none)));
   });
 
-  it('flatMap gives a Defect when the AsyncOptional rejects', async () => {
-    const rejecting = some(1).toAsync().map(() => Promise.reject(cause));
-
-    expect(await ok(1).flatMap(() => rejecting)).toEqual(defect(cause));
+  it('flatMap gives a Defect when the promise of an Optional rejects', async () => {
+    expect(await ok(1).flatMap(async () => Promise.reject(cause))).toEqual(defect(cause));
   });
 
   it('and and zip convert an Optional', () => {

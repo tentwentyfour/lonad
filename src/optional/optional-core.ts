@@ -1,9 +1,7 @@
 import type { Optional } from '#lonad/index';
+import { isAsyncFunction } from '#lonad/internal/is-async-function';
 import { brandOptional } from '#lonad/internal/optional-brand';
-import {
-  isPending,
-  makeSettledAwaitable,
-} from '#lonad/internal/settled';
+import { isPending } from '#lonad/internal/settled';
 import { skip } from '#lonad/internal/skip';
 import type {
   AnyGuardOnly,
@@ -12,54 +10,36 @@ import type {
   AsyncOnly,
   ErrorLiteral,
   Guarded,
-  LiftMode,
   LiteralReturn,
   Matched,
-  ModeValue,
 } from '#lonad/internal/type-utils';
 import { UnwrapError } from '#lonad/internal/unwrap-error';
-import {
-  type AsyncOptional,
-  delegateOptionalMethods,
-  PendingOptional,
-} from '#lonad/optional/async-optional';
 import {
   attempt,
   err,
   isResult,
   type LiftResult,
-  type ModeResult,
   ok,
-  type Result,
   settlePending,
+  type SyncResult,
   type UnknownResult,
 } from '#lonad/result/result-core';
 
-/**
- * A value that might be missing: a `Some` holding a value of type `T`, or `None`.
- *
- * @note `Some` can hold any value except `undefined`, which is missing everywhere and gives `None`. `null` is a value like any other.
- * @example
- * const nickname: SyncOptional<string> = from(user.nickname);
- */
-export type SyncOptional<T> = Some<T> | None;
-
 export type { Optional };
 
-export type UnknownOptional = SyncOptional<unknown>;
-
-export type ReturnedOptional = UnknownOptional | PromiseLike<Optional<unknown>>;
+export type UnknownOptional = Optional<unknown>;
 
 /**
- * What the methods and statics that take another Optional accept: an Optional, a Result, or a promise of either.
+ * What the methods and statics that take another Optional accept: an Optional or a Result.
  *
  * @note A Result counts as a `Some` for an `Ok` and as `None` for an `Err`. A `Defect` throws its cause, since an Optional does not catch.
  */
-export type OptionalLike = UnknownOptional | UnknownResult | PromiseLike<Optional<unknown> | Result<unknown>>;
+export type OptionalLike = UnknownOptional | UnknownResult;
 
 /**
- * The value type of an Optional, an AsyncOptional, a Result, or a promise of one.
+ * The value type of an Optional or a Result.
  *
+ * @note The `Awaited` inside keeps TypeScript from inferring the receiver of a method through `ValueOf<This>`, which generic code relies on.
  * @example
  * type City = ValueOf<ReturnType<typeof findCity>>;
  */
@@ -97,18 +77,13 @@ export type OptionalOnly<T> = [Extract<T, UnknownOptional>] extends [never]
   : unknown;
 
 /**
- * The Optional a method returns on `This`: a `SyncOptional<T>` on a `SyncOptional`, an `AsyncOptional<T>` on an `AsyncOptional`, and either on an `Optional`.
+ * The type returned by `map`, `tap`, `prop`, `from` and `Optional.when` when they receive a promise. It has no methods, so any use of it is a type error.
+ *
+ * @note At runtime, the call throws a `TypeError`. Await the promise first, or convert the Optional to a Result using `okOr`.
  */
-export type ModeOptional<T, This> = [Extract<This, PromiseLike<unknown>>] extends [never]
-  ? SyncOptional<T>
-  : [Exclude<This, PromiseLike<unknown>>] extends [never]
-    ? AsyncOptional<T>
-    : Optional<T>;
-
-/**
- * The Optional a method returns: async when the chain already is, or when what the callback returned is a promise. When the callback only sometimes returns a promise, it is either one, an `Optional`.
- */
-export type LiftOptional<Returned, T, This = undefined> = ModeOptional<T, LiftMode<Returned, This>>;
+export interface PromiseInOptional {
+  readonly 'An Optional cannot hold a promise: await it first, or use a Result': never;
+}
 
 export type OptionalVariant<T> =
   | {
@@ -146,7 +121,7 @@ type ExtractSome<O> = O extends {
   ? T
   : never;
 
-type Settle = (produced: unknown) => UnknownOptional | AsyncOptional<unknown>;
+const PROMISE_IN_OPTIONAL = 'An Optional cannot hold a promise: await it first, or use a Result';
 
 export abstract class OptionalCore<T> {
   abstract readonly kind: OptionalVariant<T>['kind'];
@@ -173,215 +148,224 @@ export abstract class OptionalCore<T> {
    * Checks whether this Optional holds a value that satisfies a predicate.
    *
    * @param predicate - Called with the value of a `Some`.
-   * @returns `true` for a `Some` whose value satisfies the predicate. On a `SyncOptional`, it narrows the Optional to a `Some`.
+   * @returns `true` for a `Some` whose value satisfies the predicate, and narrows the Optional to it.
    */
-  isSomeAnd<This extends SyncOptional<unknown>>(this: This, predicate: (value: ValueOf<This>) => boolean): this is Extract<This, Some<unknown>> & Matched;
-  isSomeAnd<This>(this: This, predicate: (value: ValueOf<This>) => boolean): ModeValue<boolean, This>;
-  isSomeAnd(predicate: (value: unknown) => boolean): unknown {
+  isSomeAnd<This extends UnknownOptional>(this: This, predicate: (value: ValueOf<This>) => boolean): this is Extract<This, Some<unknown>> & Matched;
+  isSomeAnd(predicate: (value: unknown) => boolean): boolean {
     return this.isSome() && predicate(this.value);
   }
 
   /**
    * Transforms the value of a `Some`. Whatever the callback returns is kept, `null` included, except `undefined`, which gives `None`, and an Optional, which is flattened.
    *
-   * @param transform - Called with the value of a `Some`. A promise makes the chain async. A returned Optional is flattened, a Result is kept as the value.
+   * @param transform - Called with the value of a `Some`. A returned Optional is flattened, a Result is kept as the value.
    * @returns A `Some` of the transformed value, the Optional the callback returned, or `None`.
+   * @throws {TypeError} When the callback is an `async` function or returns a promise.
    * @example
-   * some(2).map((value) => value * 2); // SyncOptional<number>
-   * some(user).map((found) => found.nickname); // SyncOptional<string>, None when there is no nickname
+   * some(2).map((value) => value * 2); // Optional<number>
+   * some(user).map((found) => found.nickname); // Optional<string>, None when there is no nickname
    */
-  map<This, U>(this: This, transform: (value: ValueOf<This>) => U & AnyOnly<Awaited<U>>): LiftOptional<U, AnyToUnknown<Awaited<U>>, This>;
-  map<This, O extends ReturnedOptional>(this: This, transform: (value: ValueOf<This>) => O): LiftOptional<O, ValueOf<O>, This>;
-  map<This, U>(this: This, transform: (value: ValueOf<This>) => U & OptionalOnly<Awaited<U>>): LiftOptional<U, PresentValue<Awaited<U>>, This>;
-  map<This, U>(this: This, transform: (value: ValueOf<This>) => U & AsyncOnly<U>): LiftOptional<U, Defined<Awaited<U>>, This>;
-  map<This, U>(this: This, transform: (value: ValueOf<This>) => U): ModeOptional<Defined<U>, This>;
+  map<This, U>(this: This, transform: (value: ValueOf<This>) => U & AnyOnly<U>): Optional<unknown>;
+  map<This, U>(this: This, transform: (value: ValueOf<This>) => U & AsyncOnly<U>): PromiseInOptional;
+  map<This, O extends UnknownOptional>(this: This, transform: (value: ValueOf<This>) => O): Optional<ValueOf<O>>;
+  map<This, U>(this: This, transform: (value: ValueOf<This>) => U & OptionalOnly<U>): Optional<PresentValue<U>>;
+  map<This, U>(this: This, transform: (value: ValueOf<This>) => U): Optional<Defined<U>>;
   map(transform: (value: unknown) => unknown): unknown {
+    rejectAsync(transform);
+
     if (!this.isSome()) {
-      return skip(this, [transform], settlePendingOptional);
+      return this;
     }
 
-    const { value } = this;
-
-    return proceed(() => transform(value), someOrOptional);
+    return someOrOptional(expectSettled(transform(this.value)));
   }
 
   /**
    * Chains a computation that returns an Optional.
    *
-   * @param transform - Called with the value of a `Some`. Returns an `Optional`, an `AsyncOptional`, a promise of an `Optional`, or a Result: an `Ok` becomes a `Some`, an `Err` becomes `None`, a `Defect` throws its cause.
+   * @param transform - Called with the value of a `Some`. Returns an `Optional`, or a Result: an `Ok` becomes a `Some`, an `Err` becomes `None`, a `Defect` throws its cause.
    * @returns The Optional returned by the callback, or `None`.
-   * @throws {TypeError} When the callback returns something else than an Optional or a Result.
+   * @throws {TypeError} When the callback returns something else than an Optional or a Result, or is an `async` function.
    */
-  flatMap<This, R extends OptionalLike>(this: This, transform: (value: ValueOf<This>) => R): LiftOptional<R, ValueOf<R>, This>;
+  flatMap<This, R extends OptionalLike>(this: This, transform: (value: ValueOf<This>) => R): Optional<ValueOf<R>>;
   flatMap(transform: (value: unknown) => unknown): unknown {
+    rejectAsync(transform);
+
     if (!this.isSome()) {
-      return skip(this, [transform], settlePendingOptional);
+      return this;
     }
 
-    const { value } = this;
-
-    return proceed(() => transform(value), expectOptional);
+    return expectOptional(transform(this.value));
   }
 
   /**
    * Keeps a `Some` whose value satisfies a predicate, and turns any other `Some` into `None`.
    *
-   * @param predicate - Called with the value of a `Some`. A type guard narrows the value; a promise makes the chain async.
+   * @param predicate - Called with the value of a `Some`. A type guard narrows the value.
    * @returns The same `Some`, or `None`.
+   * @throws {TypeError} When the predicate is an `async` function or returns a promise.
    */
-  filter<This, S extends ValueOf<This>>(this: This, predicate: (value: ValueOf<This>) => value is S & AnyGuardOnly<S>): ModeOptional<Guarded<ValueOf<This>, S>, This>;
-  filter<This, S extends ValueOf<This>>(this: This, predicate: (value: ValueOf<This>) => value is S): ModeOptional<S, This>;
-  filter<This, P extends boolean | PromiseLike<boolean>>(this: This, predicate: (value: ValueOf<This>) => P): LiftOptional<P, ValueOf<This>, This>;
+  filter<This, S extends ValueOf<This>>(this: This, predicate: (value: ValueOf<This>) => value is S & AnyGuardOnly<S>): Optional<Guarded<ValueOf<This>, S>>;
+  filter<This, S extends ValueOf<This>>(this: This, predicate: (value: ValueOf<This>) => value is S): Optional<S>;
+  filter<This>(this: This, predicate: (value: ValueOf<This>) => boolean): Optional<ValueOf<This>>;
   filter(predicate: (value: unknown) => unknown): unknown {
+    rejectAsync(predicate);
+
     if (!this.isSome()) {
-      return skip(this, [predicate], settlePendingOptional);
+      return this;
     }
 
-    const { value } = this;
+    const isKept = expectSettled(predicate(this.value));
 
-    return proceed(() => predicate(value), (isKept) => isKept
-      ? some(value)
-      : none);
+    return isKept
+      ? this
+      : none;
   }
 
   /**
    * Turns a `Some` whose value satisfies a predicate into `None`, and keeps any other `Some`. The opposite of `filter`.
    *
-   * @param predicate - Called with the value of a `Some`. A type guard removes its type from the value; a promise makes the chain async.
+   * @param predicate - Called with the value of a `Some`. A type guard removes its type from the value.
    * @returns The same `Some`, or `None`.
+   * @throws {TypeError} When the predicate is an `async` function or returns a promise.
    * @example
-   * from(name).reject(isEmpty); // SyncOptional<string>
-   * some(value).reject(isNull); // SyncOptional<Exclude<typeof value, null>>
+   * from(name).reject(isEmpty); // Optional<string>
+   * some(value).reject(isNull); // Optional<Exclude<typeof value, null>>
    */
-  reject<This, S extends ValueOf<This>>(this: This, predicate: (value: ValueOf<This>) => value is S): ModeOptional<Exclude<ValueOf<This>, S>, This>;
-  reject<This, P extends boolean | PromiseLike<boolean>>(this: This, predicate: (value: ValueOf<This>) => P): LiftOptional<P, ValueOf<This>, This>;
+  reject<This, S extends ValueOf<This>>(this: This, predicate: (value: ValueOf<This>) => value is S): Optional<Exclude<ValueOf<This>, S>>;
+  reject<This>(this: This, predicate: (value: ValueOf<This>) => boolean): Optional<ValueOf<This>>;
   reject(predicate: (value: unknown) => unknown): unknown {
+    rejectAsync(predicate);
+
     if (!this.isSome()) {
-      return skip(this, [predicate], settlePendingOptional);
+      return this;
     }
 
-    const { value } = this;
+    const isRejected = expectSettled(predicate(this.value));
 
-    return proceed(() => predicate(value), (isRejected) => isRejected
+    return isRejected
       ? none
-      : some(value));
+      : this;
   }
 
   /**
    * Runs a side effect with the value of a `Some`, and returns the Optional unchanged.
    *
-   * @param effect - Called with the value of a `Some`. A promise makes the chain async, and is awaited before the chain continues.
+   * @param effect - Called with the value of a `Some`.
    * @returns The same Optional.
+   * @throws {TypeError} When the effect is an `async` function or returns a promise.
    */
-  tap<This, U>(this: This, effect: (value: ValueOf<This>) => U & AsyncOnly<U>): LiftOptional<U, ValueOf<This>, This>;
-  tap<This>(this: This, effect: (value: ValueOf<This>) => unknown): ModeOptional<ValueOf<This>, This>;
+  tap<This, U>(this: This, effect: (value: ValueOf<This>) => U & AsyncOnly<U>): PromiseInOptional;
+  tap<This>(this: This, effect: (value: ValueOf<This>) => unknown): Optional<ValueOf<This>>;
   tap(effect: (value: unknown) => unknown): unknown {
-    if (!this.isSome()) {
-      return skip(this, [effect], settlePendingOptional);
+    rejectAsync(effect);
+
+    if (this.isSome()) {
+      expectSettled(effect(this.value));
     }
 
-    const { value } = this;
-
-    return proceed(() => effect(value), () => some(value));
+    return this;
   }
 
   /**
    * Replaces `None` with an alternative Optional. A `Some` is returned as it is.
    *
-   * @param alternative - An `Optional`, an `AsyncOptional`, a promise of an `Optional`, or a Result (an `Ok` becomes a `Some`, an `Err` becomes `None`, a `Defect` throws its cause). A promise makes the chain async.
+   * @param alternative - An `Optional`, or a Result (an `Ok` becomes a `Some`, an `Err` becomes `None`, a `Defect` throws its cause).
    * @returns The same `Some`, or the alternative.
    * @throws {TypeError} When the alternative is neither an Optional nor a Result.
    * @example
    * from(query.lang).or(some(DEFAULT_LANG));
    */
-  or<This, R extends OptionalLike>(this: This, alternative: R): LiftOptional<R, ValueOf<This> | ValueOf<R>, This>;
+  or<This, R extends OptionalLike>(this: This, alternative: R): Optional<ValueOf<This> | ValueOf<R>>;
   or(alternative: unknown): unknown {
-    if (this.isSome()) {
-      return skip(this, [alternative], settlePendingOptional);
-    }
+    expectSettled(alternative);
 
-    return proceed(() => alternative, expectOptional);
+    return this.isSome()
+      ? this
+      : expectOptional(alternative);
   }
 
   /**
    * Replaces `None` with the Optional of a fallback computation. A `Some` is returned as it is.
    *
-   * @param computeAlternative - Called for `None`. Returns an `Optional`, an `AsyncOptional`, a promise of an `Optional`, or a Result (an `Ok` becomes a `Some`, an `Err` becomes `None`, a `Defect` throws its cause). A promise makes the chain async.
+   * @param computeAlternative - Called for `None`. Returns an `Optional`, or a Result (an `Ok` becomes a `Some`, an `Err` becomes `None`, a `Defect` throws its cause).
    * @returns The same `Some`, or the computed alternative.
-   * @throws {TypeError} When the callback returns something else than an Optional or a Result.
+   * @throws {TypeError} When the callback returns something else than an Optional or a Result, or is an `async` function.
    * @example
    * fromCache(key).orElse(() => fromDatabase(key));
    */
-  orElse<This, R extends OptionalLike>(this: This, computeAlternative: () => R): LiftOptional<R, ValueOf<This> | ValueOf<R>, This>;
+  orElse<This, R extends OptionalLike>(this: This, computeAlternative: () => R): Optional<ValueOf<This> | ValueOf<R>>;
   orElse(computeAlternative: () => unknown): unknown {
+    rejectAsync(computeAlternative);
+
     if (this.isSome()) {
-      return skip(this, [computeAlternative], settlePendingOptional);
+      return this;
     }
 
-    return proceed(computeAlternative, expectOptional);
+    return expectOptional(computeAlternative());
   }
 
   /**
    * Replaces a `Some` with another Optional. `None` is returned as it is.
    *
-   * @param other - An `Optional`, an `AsyncOptional`, a promise of an `Optional`, or a Result (an `Ok` becomes a `Some`, an `Err` becomes `None`, a `Defect` throws its cause). A promise makes the chain async.
+   * @param other - An `Optional`, or a Result (an `Ok` becomes a `Some`, an `Err` becomes `None`, a `Defect` throws its cause).
    * @returns The other Optional for a `Some`, or `None`.
    * @throws {TypeError} When the other value is neither an Optional nor a Result.
    * @example
-   * from(user.isAdmin ? user : undefined).and(from(auditLog)); // SyncOptional<AuditLog>
+   * from(user.isAdmin ? user : undefined).and(from(auditLog)); // Optional<AuditLog>
    */
-  and<This, R extends OptionalLike>(this: This, other: R): LiftOptional<R, ValueOf<R>, This>;
+  and<R extends OptionalLike>(other: R): Optional<ValueOf<R>>;
   and(other: unknown): unknown {
-    if (!this.isSome()) {
-      return skip(this, [other], settlePendingOptional);
-    }
+    expectSettled(other);
 
-    return proceed(() => other, expectOptional);
+    return this.isSome()
+      ? expectOptional(other)
+      : this;
   }
 
   /**
    * Pairs the value of a `Some` with the value of another Optional.
    *
-   * @param other - An `Optional`, an `AsyncOptional`, a promise of an `Optional`, or a Result (an `Ok` becomes a `Some`, an `Err` becomes `None`, a `Defect` throws its cause). A promise makes the chain async.
+   * @param other - An `Optional`, or a Result (an `Ok` becomes a `Some`, an `Err` becomes `None`, a `Defect` throws its cause).
    * @returns A `Some` of both values, or `None` when either is `None`.
    * @throws {TypeError} When the other value is neither an Optional nor a Result.
    * @example
-   * from(user.firstName).zip(from(user.lastName)); // SyncOptional<[string, string]>
+   * from(user.firstName).zip(from(user.lastName)); // Optional<[string, string]>
    */
-  zip<This, R extends OptionalLike>(this: This, other: R): LiftOptional<R, [ValueOf<This>, ValueOf<R>], This>;
+  zip<This, R extends OptionalLike>(this: This, other: R): Optional<[ValueOf<This>, ValueOf<R>]>;
   zip(other: unknown): unknown {
+    expectSettled(other);
+
     if (!this.isSome()) {
-      return skip(this, [other], settlePendingOptional);
+      return this;
     }
 
     const { value } = this;
 
-    return proceed(() => other, (produced) => expectOptional(produced).map((otherValue) => [
+    return expectOptional(other).map((otherValue) => [
       value,
       otherValue,
-    ]));
+    ]);
   }
 
   /**
    * Keeps the value when exactly one of two Optionals holds one.
    *
-   * @param other - An `Optional`, an `AsyncOptional`, a promise of an `Optional`, or a Result (an `Ok` becomes a `Some`, an `Err` becomes `None`, a `Defect` throws its cause). A promise makes the chain async.
+   * @param other - An `Optional`, or a Result (an `Ok` becomes a `Some`, an `Err` becomes `None`, a `Defect` throws its cause).
    * @returns The `Some` of the two, or `None` when both or neither are `Some`.
    * @throws {TypeError} When the other value is neither an Optional nor a Result.
    */
-  xor<This, R extends OptionalLike>(this: This, other: R): LiftOptional<R, ValueOf<This> | ValueOf<R>, This>;
+  xor<This, R extends OptionalLike>(this: This, other: R): Optional<ValueOf<This> | ValueOf<R>>;
   xor(other: unknown): unknown {
-    return proceed(() => other, (produced) => {
-      const otherOptional = expectOptional(produced);
+    const otherOptional = expectOptional(other);
 
-      if (this.isSome() === otherOptional.isSome()) {
-        return none;
-      }
+    if (this.isSome() === otherOptional.isSome()) {
+      return none;
+    }
 
-      return this.isSome()
-        ? this
-        : otherOptional;
-    });
+    return this.isSome()
+      ? this
+      : otherOptional;
   }
 
   /**
@@ -389,13 +373,15 @@ export abstract class OptionalCore<T> {
    *
    * @param key - The property to read.
    * @returns A `Some` of the property, the Optional it holds, or `None`.
+   * @throws {TypeError} When the property holds a promise.
    * @example
-   * some(user).prop('name'); // SyncOptional<string>
-   * some(user).prop('nickname'); // SyncOptional<string>, None when there is no nickname
+   * some(user).prop('name'); // Optional<string>
+   * some(user).prop('nickname'); // Optional<string>, None when there is no nickname
    */
-  prop<This, K extends keyof ValueOf<This>, V extends ValueOf<This>[K] = ValueOf<This>[K]>(this: This, key: K & AnyOnly<V>): ModeOptional<PresentValue<V>, This>;
-  prop<This, K extends keyof ValueOf<This>, V extends ValueOf<This>[K] = ValueOf<This>[K]>(this: This, key: K & OptionalOnly<V>): ModeOptional<PresentValue<V>, This>;
-  prop<This, K extends keyof ValueOf<This>>(this: This, key: K): ModeOptional<Defined<ValueOf<This>[K]>, This>;
+  prop<This, K extends keyof ValueOf<This>, V extends ValueOf<This>[K] = ValueOf<This>[K]>(this: This, key: K & AnyOnly<V>): Optional<PresentValue<V>>;
+  prop<This, K extends keyof ValueOf<This>, V extends ValueOf<This>[K] = ValueOf<This>[K]>(this: This, key: K & AsyncOnly<V>): PromiseInOptional;
+  prop<This, K extends keyof ValueOf<This>, V extends ValueOf<This>[K] = ValueOf<This>[K]>(this: This, key: K & OptionalOnly<V>): Optional<PresentValue<V>>;
+  prop<This, K extends keyof ValueOf<This>>(this: This, key: K): Optional<Defined<ValueOf<This>[K]>>;
   prop(key: keyof T): unknown {
     const variant = this.describe();
 
@@ -403,7 +389,7 @@ export abstract class OptionalCore<T> {
       return none;
     }
 
-    return someOrOptional(variant.value[key]);
+    return someOrOptional(expectSettled(variant.value[key]));
   }
 
   /**
@@ -413,7 +399,7 @@ export abstract class OptionalCore<T> {
    * @returns The value of a `Some`.
    * @throws {UnwrapError} For `None`.
    */
-  unwrap<This>(this: This, message?: string): ModeValue<ValueOf<This>, This>;
+  unwrap<This>(this: This, message?: string): ValueOf<This>;
   unwrap(message = 'Called unwrap on a None'): unknown {
     if (!this.isSome()) {
       throw new UnwrapError(message);
@@ -428,7 +414,7 @@ export abstract class OptionalCore<T> {
    * @param fallback - Returned for `None`.
    * @returns The value of a `Some`, or the fallback.
    */
-  unwrapOr<This, U>(this: This, fallback: U): ModeValue<ValueOf<This> | U, This>;
+  unwrapOr<This, U>(this: This, fallback: U): ValueOf<This> | U;
   unwrapOr(fallback: unknown): unknown {
     return this.isSome()
       ? this.value
@@ -441,7 +427,7 @@ export abstract class OptionalCore<T> {
    * @param computeFallback - Called for `None`, returns the fallback.
    * @returns The value of a `Some`, or the computed fallback.
    */
-  unwrapOrElse<This, U>(this: This, computeFallback: () => U): ModeValue<ValueOf<This> | U, This>;
+  unwrapOrElse<This, U>(this: This, computeFallback: () => U): ValueOf<This> | U;
   unwrapOrElse(computeFallback: () => unknown): unknown {
     return this.isSome()
       ? this.value
@@ -454,7 +440,7 @@ export abstract class OptionalCore<T> {
    * @returns The value, or `null`.
    * @note `Some(null)` gives `null` too: use `toUndefined` or `match` to tell it apart from `None`.
    */
-  toNullable<This>(this: This): ModeValue<ValueOf<This> | null, This>;
+  toNullable<This>(this: This): ValueOf<This> | null;
   toNullable(): unknown {
     return this.unwrapOr(null);
   }
@@ -464,7 +450,7 @@ export abstract class OptionalCore<T> {
    *
    * @returns The value, or `undefined`.
    */
-  toUndefined<This>(this: This): ModeValue<ValueOf<This> | undefined, This>;
+  toUndefined<This>(this: This): ValueOf<This> | undefined;
   toUndefined(): unknown {
     return this.unwrapOr(undefined);
   }
@@ -480,7 +466,7 @@ export abstract class OptionalCore<T> {
    *   none: () => 'anonymous',
    * });
    */
-  match<This, SomeReturn extends LiteralReturn, NoneReturn extends LiteralReturn>(this: This, handlers: OptionalMatcher<ValueOf<This>, SomeReturn, NoneReturn>): ModeValue<SomeReturn | NoneReturn, This>;
+  match<This, SomeReturn extends LiteralReturn, NoneReturn extends LiteralReturn>(this: This, handlers: OptionalMatcher<ValueOf<This>, SomeReturn, NoneReturn>): SomeReturn | NoneReturn;
   match(handlers: OptionalMatcher<unknown, unknown, unknown>): unknown {
     return this.isSome()
       ? handlers.some(this.value)
@@ -493,8 +479,8 @@ export abstract class OptionalCore<T> {
    * @param error - The error of the `Err` for `None`.
    * @returns An `Ok` of the value, or an `Err` of the error.
    */
-  okOr<This, const F extends ErrorLiteral>(this: This, error: F & AnyOnly<F>): ModeResult<ValueOf<This>, AnyToUnknown<F>, This>;
-  okOr<This, const F extends ErrorLiteral>(this: This, error: F): ModeResult<ValueOf<This>, F, This>;
+  okOr<This, const F extends ErrorLiteral>(this: This, error: F & AnyOnly<F>): SyncResult<ValueOf<This>>;
+  okOr<This, const F extends ErrorLiteral>(this: This, error: F): SyncResult<ValueOf<This>, F>;
   okOr(error: unknown): unknown {
     return this.isSome()
       ? ok(this.value)
@@ -507,9 +493,9 @@ export abstract class OptionalCore<T> {
    * @param computeError - Called for `None`, returns the error. A promise makes the Result async.
    * @returns An `Ok` of the value, or an `Err` of the error; a `Defect` when the callback throws or its promise rejects.
    */
-  okOrElse<This, const F extends ErrorLiteral>(this: This, computeError: () => F & AnyOnly<Awaited<F>>): LiftResult<F, ValueOf<This>, AnyToUnknown<Awaited<F>>, This>;
-  okOrElse<This, const F extends ErrorLiteral>(this: This, computeError: () => F & AsyncOnly<F>): LiftResult<F, ValueOf<This>, Awaited<F>, This>;
-  okOrElse<This, const F extends ErrorLiteral>(this: This, computeError: () => F): ModeResult<ValueOf<This>, F, This>;
+  okOrElse<This, const F extends ErrorLiteral>(this: This, computeError: () => F & AnyOnly<Awaited<F>>): LiftResult<F, ValueOf<This>, AnyToUnknown<Awaited<F>>>;
+  okOrElse<This, const F extends ErrorLiteral>(this: This, computeError: () => F & AsyncOnly<F>): LiftResult<F, ValueOf<This>, Awaited<F>>;
+  okOrElse<This, const F extends ErrorLiteral>(this: This, computeError: () => F): SyncResult<ValueOf<This>, F>;
   okOrElse(computeError: () => unknown): unknown {
     if (this.isSome()) {
       return skip(ok(this.value), [computeError], settlePending);
@@ -546,16 +532,6 @@ export abstract class OptionalCore<T> {
     if (variant.kind === 'some') {
       yield variant.value;
     }
-  }
-
-  /**
-   * Continues the chain as an AsyncOptional, without changing the outcome.
-   *
-   * @returns An AsyncOptional of the same Optional.
-   */
-  toAsync<This>(this: This): AsyncOptional<ValueOf<This>>;
-  toAsync(): unknown {
-    return settlePendingOptional(Promise.resolve(this));
   }
 
   /**
@@ -619,28 +595,25 @@ export class None<T = never> extends OptionalCore<T> {
   }
 }
 
-makeSettledAwaitable(OptionalCore.prototype);
 brandOptional(OptionalCore.prototype);
-delegateOptionalMethods(settlePendingOptional, settlePending);
 
 /**
- * The Optional that holds no value. It fits every `SyncOptional<T>`.
+ * The Optional that holds no value. It fits every `Optional<T>`.
  *
- * @note Check for it with `isNone()`, not `===`: awaiting it gives a copy.
  * @example
- * const nickname: SyncOptional<string> = user.nickname === '' ? none : some(user.nickname);
+ * const nickname: Optional<string> = user.nickname === '' ? none : some(user.nickname);
  */
-export const none: SyncOptional<never> = createNone();
+export const none: Optional<never> = createNone();
 
 /**
  * Creates an Optional that holds a value. The value is kept as it is, `null` included, but `undefined` is missing and gives `None`.
  *
  * @param value - The value.
  * @returns A `Some` of the value, or `None` for `undefined`.
- * @note A value typed `any` gives a `SyncOptional<unknown>`, so that reading it needs narrowing.
+ * @note A value typed `any` gives an `Optional<unknown>`, so that reading it needs narrowing. A promise is kept as the value, like any other value.
  */
-export function some<T>(value: T & AnyOnly<T>): SyncOptional<AnyToUnknown<T>>;
-export function some<T>(value: T): SyncOptional<Defined<T>>;
+export function some<T>(value: T & AnyOnly<T>): Optional<AnyToUnknown<T>>;
+export function some<T>(value: T): Optional<Defined<T>>;
 export function some(value: unknown): UnknownOptional {
   if (value === undefined) {
     return none;
@@ -654,29 +627,32 @@ export function some(value: unknown): UnknownOptional {
 }
 
 /**
- * Creates an Optional from a value that can be missing: `undefined` or an Optional. A promise makes the Optional async.
+ * Creates an Optional from a value that can be missing: `undefined` or an Optional.
  *
- * @param value - The value, an Optional of it, or a promise of either.
+ * @param value - The value, or an Optional of it.
  * @returns A `Some` of the value, the Optional itself, or `None` when the value is `undefined`. `null` is a value like any other.
+ * @throws {TypeError} When the value is a promise: await it first.
  * @note A Result is a value like any other here: an `Err` is not missing. Use `Optional.fromResult` to convert one.
  * @example
- * from(map.get(key)); // SyncOptional<Value>
- * from(fetchProfile(id)); // AsyncOptional<Profile>, for a Promise<Profile | undefined>
+ * from(map.get(key)); // Optional<Value>
+ * from(await fetchProfile(id)); // Optional<Profile>, for a Promise<Profile | undefined>
  */
-export function from<T>(value: T & AnyOnly<Awaited<T>>): LiftOptional<T, PresentValue<Awaited<T>>>;
-export function from<T>(value: T & OptionalOnly<Awaited<T>>): LiftOptional<T, PresentValue<Awaited<T>>>;
-export function from<T>(value: T & AsyncOnly<T>): LiftOptional<T, Defined<Awaited<T>>>;
-export function from<T>(value: T): SyncOptional<Defined<T>>;
+export function from<T>(value: T & AnyOnly<T>): Optional<unknown>;
+export function from<T>(value: T & AsyncOnly<T>): PromiseInOptional;
+export function from<T>(value: T & OptionalOnly<T>): Optional<PresentValue<T>>;
+export function from<T>(value: T): Optional<Defined<T>>;
 export function from(value: unknown): unknown {
-  return proceed(() => value, someOrOptional);
+  return someOrOptional(expectSettled(value));
 }
 
 /**
- * Checks whether a value is a settled Optional.
+ * Checks whether a value is an Optional.
  *
  * @param value - The value to check.
- * @returns `true` for a `Some` or `None`.
- * @internal
+ * @returns `true` for a `Some` and `None`; `false` for anything else, a Result included.
+ * @example
+ * Optional.isOptional(some(1)); // true
+ * Optional.isOptional(ok(1)); // false
  */
 export function isOptional(value: unknown): value is UnknownOptional {
   return value instanceof OptionalCore;
@@ -696,29 +672,11 @@ export function someOrOptional(produced: unknown): UnknownOptional {
 }
 
 /**
- * Runs a callback and settles its outcome. A promise turns the outcome into an AsyncOptional. A throw propagates, and a rejection rejects the AsyncOptional.
- *
- * @param run - The callback to run.
- * @param settle - Builds the Optional from what the callback produced, once it is no longer pending.
- * @returns The settled Optional, or an AsyncOptional.
- * @internal
- */
-export function proceed(run: () => unknown, settle: Settle): UnknownOptional | AsyncOptional<unknown> {
-  const produced = run();
-
-  if (!isPending(produced)) {
-    return settle(produced);
-  }
-
-  return pend(Promise.resolve(produced).then(settle));
-}
-
-/**
  * Creates the frozen `None` singleton.
  *
  * @returns The `None` instance.
  */
-function createNone(): SyncOptional<never> {
+function createNone(): Optional<never> {
   const empty = new None();
 
   Object.freeze(empty);
@@ -729,13 +687,15 @@ function createNone(): SyncOptional<never> {
 /**
  * Passes an Optional through, converts a Result, and throws for anything else.
  *
- * @param produced - What a `flatMap` or `or` callback returned, or a member of `Optional.all`, once settled.
+ * @param produced - What a `flatMap` or `or` callback returned, or a member of `Optional.all`.
  * @returns The Optional; a `Some` of the value of an `Ok`; `None` for an `Err`.
- * @throws {TypeError} When the value is neither an Optional nor a Result.
+ * @throws {TypeError} When the value is a promise, or neither an Optional nor a Result.
  * @throws The cause of a `Defect`: an Optional does not catch, so a bug stays a crash.
  * @internal
  */
 export function expectOptional(produced: unknown): UnknownOptional {
+  expectSettled(produced);
+
   if (isOptional(produced)) {
     return produced;
   }
@@ -754,22 +714,33 @@ export function expectOptional(produced: unknown): UnknownOptional {
 }
 
 /**
- * Wraps a promise of an Optional into an AsyncOptional.
+ * Throws for a promise, which an Optional cannot hold.
  *
- * @param settled - A promise that resolves to an Optional.
- * @returns The AsyncOptional.
+ * @param produced - A value an Optional is about to hold or decide on.
+ * @returns The same value.
+ * @throws {TypeError} When the value is a promise.
+ * @note The rejection of the promise is marked as handled, so that the mistake is reported once, by the `TypeError`, and not again as an unhandled rejection.
+ * @internal
  */
-function pend(settled: PromiseLike<UnknownOptional>): AsyncOptional<unknown>;
-function pend(settled: PromiseLike<UnknownOptional>): unknown {
-  return new PendingOptional(settled);
+export function expectSettled(produced: unknown): unknown {
+  if (isPending(produced)) {
+    Promise.resolve(produced).catch(() => undefined);
+
+    throw new TypeError(PROMISE_IN_OPTIONAL);
+  }
+
+  return produced;
 }
 
 /**
- * Settles a promise of what an Optional method returned into an AsyncOptional.
+ * Throws for an `async` callback, even when it would be skipped, so that it fails the same way for `Some` and `None`.
  *
- * @param produced - A promise of an Optional, an AsyncOptional or anything else.
- * @returns An AsyncOptional, which rejects with a `TypeError` for a non-Optional.
+ * @param callback - The callback passed to an Optional method.
+ * @throws {TypeError} When the callback is an `async` function.
+ * @internal
  */
-function settlePendingOptional(produced: PromiseLike<unknown>): UnknownOptional | AsyncOptional<unknown> {
-  return proceed(() => produced, expectOptional);
+export function rejectAsync(callback: unknown): void {
+  if (isAsyncFunction(callback)) {
+    throw new TypeError(PROMISE_IN_OPTIONAL);
+  }
 }

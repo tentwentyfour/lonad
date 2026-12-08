@@ -5,9 +5,9 @@ import {
 } from 'vitest';
 
 import type {
-  AsyncOptional,
   AsyncResult,
-  SyncOptional,
+  None,
+  Some,
   SyncResult,
 } from '#lonad/index';
 import {
@@ -15,10 +15,7 @@ import {
   Result,
 } from '#lonad/index';
 import type * as optionalStatics from '#lonad/optional/optional';
-import type {
-  Optional as OptionalUnion,
-  SyncOptional as SyncOptionalUnion,
-} from '#lonad/optional/optional-core';
+import type { Optional as OptionalUnion } from '#lonad/optional/optional-core';
 import type * as resultStatics from '#lonad/result/result';
 import type {
   Result as ResultUnion,
@@ -48,8 +45,8 @@ describe('Optional', () => {
     expectTypeOf<Optional<number>>().toEqualTypeOf<OptionalUnion<number>>();
   });
 
-  it('is a SyncOptional or an AsyncOptional', () => {
-    expectTypeOf<Optional<number>>().toEqualTypeOf<SyncOptional<number> | AsyncOptional<number>>();
+  it('is a Some or None', () => {
+    expectTypeOf<Optional<number>>().toEqualTypeOf<Some<number> | None>();
   });
 
   it('is the module of the Optional statics as a value', () => {
@@ -63,8 +60,3 @@ describe('SyncResult', () => {
   });
 });
 
-describe('SyncOptional', () => {
-  it('is the sync Optional union', () => {
-    expectTypeOf<SyncOptional<number>>().toEqualTypeOf<SyncOptionalUnion<number>>();
-  });
-});

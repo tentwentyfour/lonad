@@ -9,7 +9,7 @@ export const SETTLED_BRAND: unique symbol = Symbol.for('lonad.settled');
 /**
  * Makes every instance of a class awaitable: awaiting an instance resolves to a non-awaitable copy of it.
  *
- * @param prototype - The prototype of the settled class (a Result or Optional variant).
+ * @param prototype - The prototype of a Result variant class.
  * @note A settled value has to behave like its async counterpart whenever the types say so: `Err#map` skips its callback, so it cannot know whether the callback was async, and returns the same `Err` for both cases. The copy has its own `then` set to `undefined`, so promise resolution stops at it instead of looping.
  * @internal
  */
@@ -23,7 +23,7 @@ export function makeSettledAwaitable(prototype: object): void {
 }
 
 /**
- * Checks whether a value is a settled lonad value (a Result or Optional variant), as opposed to a pending promise-like.
+ * Checks whether a value is a settled Result variant, as opposed to a pending promise-like.
  *
  * @param value - The value to check.
  * @returns `true` when the value carries the settled brand.

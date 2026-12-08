@@ -29,7 +29,8 @@
     "test:watch": "vitest",
     "clean": "node --eval \"fs.rmSync('dist', { recursive: true, force: true })\"",
     "build": "npm run clean && tsc -p tsconfig.build.json",
-    "check": "npm run typecheck && npm run lint && npm run test && npm run build",
+    "test:compat": "npm ci --prefix test/compat --no-audit --no-fund && npm run check --prefix test/compat",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run test:compat",
     "prepublishOnly": "npm run check"
   },
   "keywords": [

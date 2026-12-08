@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "files": ["result.ts", "optional.ts"]
+}

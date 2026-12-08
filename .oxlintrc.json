@@ -12,7 +12,7 @@
     "correctness": "error",
     "suspicious": "error"
   },
-  "ignorePatterns": ["dist", "coverage"],
+  "ignorePatterns": ["dist", "coverage", "test/compat"],
   "rules": {
     "curly": ["error", "all"],
     "eqeqeq": "error",

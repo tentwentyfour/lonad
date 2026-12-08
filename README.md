@@ -45,7 +45,18 @@ npm install lonad
 
 Lonad is ESM only and requires Node 22.12 or later. On those versions you can still load it from CommonJS with `require()`. The package is written in TypeScript and ships its own type declarations.
 
-For the types, you need [![TypeScript](https://img.shields.io/badge/TypeScript-%E2%89%A55.4-blue)](https://www.typescriptlang.org/), and `moduleResolution` set to `node16`, `nodenext` or `bundler`. The older `node10` setting cannot find them. If you import lonad from a CommonJS file, you need [![TypeScript](https://img.shields.io/badge/TypeScript-%E2%89%A55.8-blue)](https://www.typescriptlang.org/).
+For the types, you need [![TypeScript](https://img.shields.io/badge/TypeScript-%E2%89%A55.4-blue)](https://www.typescriptlang.org/), and `moduleResolution` set to `node16`, `nodenext` or `bundler`. The older `node10` setting cannot find them.
+
+The table below shows which setups we test the types against on every build:
+
+| TypeScript | ESM with `node16` | ESM with `nodenext` | ESM with `bundler` | CommonJS with `nodenext` |
+| --- | --- | --- | --- | --- |
+| 5.4 | ✓ | ✓ | ✓ | ✗ |
+| 5.8 | ✓ | ✓ | ✓ | ✓ |
+| 6.0 | ✓ | ✓ | ✓ | ✓ |
+| 7 | ✓ | ✓ | ✓ | ✓ |
+
+If you import lonad from a CommonJS file, you need [![TypeScript](https://img.shields.io/badge/TypeScript-%E2%89%A55.8-blue)](https://www.typescriptlang.org/) and `module` set to `nodenext`. On TypeScript 5.9 or later, `node20` works as well. With `node16`, TypeScript does not let a CommonJS file `require()` an ES module, so it reports an error when you import lonad.
 
 ## Getting started
 

@@ -17,7 +17,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "forceConsistentCasingInFileNames": true,
-    "customConditions": ["source"],
+    "customConditions": ["lonad-source"],
     "types": ["node"],
     "noEmit": true
   },

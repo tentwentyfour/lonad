@@ -24,6 +24,7 @@ const RESULT_CHAIN_METHODS = [
   'recover',
   'recoverIf',
   'orElse',
+  'or',
   'recoverDefect',
   'catchDefect',
   'and',
@@ -54,10 +55,12 @@ export type ResultTerminalMethod = typeof RESULT_TERMINAL_METHODS[number];
  * const result = await fetchUser(id).map((found) => found.name); // Result<string, NotFound>
  * const name = await fetchUser(id).map((found) => found.name).unwrapOr('anonymous'); // string
  */
-export interface AsyncResult<T, E = unknown> extends Pick<ResultCore<T, E>, ResultChainMethod | ResultTerminalMethod>, PromiseLike<SyncResult<T, E>> {}
+export interface AsyncResult<T, E = unknown> extends Pick<ResultCore<T, E>, ResultChainMethod | ResultTerminalMethod>, Promise<SyncResult<T, E>> {}
 
-export class PendingResult implements PromiseLike<UnknownResult> {
-  readonly #settled: PromiseLike<UnknownResult>;
+export class PendingResult implements Promise<UnknownResult> {
+  readonly [Symbol.toStringTag]: string = 'AsyncResult';
+
+  readonly #settled: Promise<UnknownResult>;
 
   /**
    * Wraps a promise of a Result. Its chaining methods are installed by `delegateResultMethods`.
@@ -66,7 +69,7 @@ export class PendingResult implements PromiseLike<UnknownResult> {
    * @internal
    */
   constructor(settled: PromiseLike<UnknownResult>) {
-    this.#settled = settled;
+    this.#settled = Promise.resolve(settled);
   }
 
   /**
@@ -76,8 +79,28 @@ export class PendingResult implements PromiseLike<UnknownResult> {
    * @param onRejected - Never called: an AsyncResult never rejects.
    * @returns A promise of whatever the handlers return.
    */
-  then<A = UnknownResult, B = never>(onFulfilled?: FulfilledHandler<A>, onRejected?: RejectedHandler<B>): PromiseLike<A | B> {
+  then<A = UnknownResult, B = never>(onFulfilled?: FulfilledHandler<A>, onRejected?: RejectedHandler<B>): Promise<A | B> {
     return this.#settled.then(onFulfilled, onRejected);
+  }
+
+  /**
+   * Makes an AsyncResult a `Promise`. It is never called, since an AsyncResult never rejects.
+   *
+   * @param onRejected - Never called.
+   * @returns A promise of the settled Result.
+   */
+  catch<B = never>(onRejected?: RejectedHandler<B>): Promise<UnknownResult | B> {
+    return this.#settled.catch(onRejected);
+  }
+
+  /**
+   * Runs a callback once the Result is settled, like `Promise#finally`.
+   *
+   * @param onFinally - Called once the Result is settled.
+   * @returns A promise of the settled Result.
+   */
+  finally(onFinally?: (() => void) | null): Promise<UnknownResult> {
+    return this.#settled.finally(onFinally);
   }
 }
 

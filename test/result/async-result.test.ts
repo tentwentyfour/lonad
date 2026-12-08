@@ -374,6 +374,26 @@ function createGate(): Gate {
 }
 
 describe('PendingResult', () => {
+  it('is a Promise for the type system, tagged as an AsyncResult', () => {
+    const pending = new PendingResult(Promise.resolve(ok(1)));
+
+    expect(Object.prototype.toString.call(pending)).toBe('[object AsyncResult]');
+  });
+
+  it('catch never calls its handler and resolves to the Result', async () => {
+    const onRejected = vi.fn<() => string>(() => 'rejected');
+
+    expect(await new PendingResult(Promise.resolve(err('failed'))).catch(onRejected)).toEqual(err('failed'));
+    expect(onRejected).not.toHaveBeenCalled();
+  });
+
+  it('finally calls its callback and resolves to the Result', async () => {
+    const onFinally = vi.fn<() => void>();
+
+    expect(await new PendingResult(Promise.resolve(ok(1))).finally(onFinally)).toEqual(ok(1));
+    expect(onFinally).toHaveBeenCalledOnce();
+  });
+
   it('resolves to the wrapped Result', async () => {
     const pending = new PendingResult(Promise.resolve(ok(1)));
 
@@ -852,7 +872,7 @@ describe('laws on AsyncResult', () => {
 });
 
 interface OtherSpec {
-  name: 'and' | 'zip';
+  name: 'and' | 'or' | 'zip';
   invoke(receiver: object, other: unknown): unknown;
 }
 
@@ -940,4 +960,61 @@ describe('and and zip on a pending value', () => {
       });
     });
   }
+});
+
+describe('or on a pending value', () => {
+  const spec = {
+    name: 'or',
+    invoke: (receiver: object, other: unknown): unknown => invokeMethod(receiver, 'or', [other]),
+  } satisfies OtherSpec;
+
+  it('installs or as a chain method', () => {
+    expect(typeof Reflect.get(PendingResult.prototype, 'or')).toBe('function');
+  });
+
+  it('returns a PendingResult for every variant and every kind of other', () => {
+    for (const kind of KINDS) {
+      const receiver = pend(buildReceiver(kind, 1));
+
+      for (const other of OTHER_RESULTS) {
+        expect(spec.invoke(receiver, other)).toBeInstanceOf(PendingResult);
+        expect(spec.invoke(receiver, Promise.resolve(other))).toBeInstanceOf(PendingResult);
+        expect(spec.invoke(receiver, pend(other))).toBeInstanceOf(PendingResult);
+      }
+    }
+  });
+
+  it('matches the settled result for a settled, a promised and a pending other', async () => {
+    for (const receiver of RECEIVERS) {
+      for (const other of OTHER_RESULTS) {
+        const expected = await spec.invoke(receiver, other);
+
+        expect(await spec.invoke(pend(receiver), other)).toEqual(expected);
+        expect(await spec.invoke(pend(receiver), Promise.resolve(other))).toEqual(expected);
+        expect(await spec.invoke(pend(receiver), pend(other))).toEqual(expected);
+        expect(await spec.invoke(receiver, Promise.resolve(other))).toEqual(expected);
+      }
+    }
+  });
+
+  it('returns a Defect with the reason when the other rejects', async () => {
+    const cause = new Error('rejected');
+    const result = spec.invoke(pend(err('failed')), Promise.reject(cause));
+
+    expect(result).toBeInstanceOf(PendingResult);
+    expect(await result).toEqual(defect(cause));
+  });
+
+  it('returns a Defect with a TypeError when the other is not a Result', async () => {
+    const result = await spec.invoke(pend(err('failed')), notAResult());
+
+    expect(result).toEqual(defect(expect.any(TypeError)));
+  });
+
+  it('keeps an Ok and a Defect of the receiver', async () => {
+    const failure = new Error('failed');
+
+    expect(await spec.invoke(pend(ok(1)), ok('other'))).toEqual(ok(1));
+    expect(await spec.invoke(pend(defect(failure)), ok('other'))).toEqual(defect(failure));
+  });
 });

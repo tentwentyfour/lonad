@@ -238,11 +238,24 @@ function waitForMacrotask(): Promise<void> {
   });
 }
 
+class CodedError extends Error {
+  readonly code = 'NOT_FOUND';
+
+  toJSON(): { code: string } {
+    return { code: this.code };
+  }
+}
+
 describe('variants', () => {
   it('creates frozen instances', () => {
     expect(Object.isFrozen(ok(1))).toBe(true);
     expect(Object.isFrozen(err('failed'))).toBe(true);
     expect(Object.isFrozen(defect(cause))).toBe(true);
+  });
+
+  it('creates an Ok of undefined without a value', () => {
+    expect(ok()).toEqual(ok(undefined));
+    expect(Object.isFrozen(ok())).toBe(true);
   });
 
   it('creates instances of the variant classes', () => {
@@ -434,14 +447,9 @@ describe('chain methods', () => {
     });
   }
 
-  it('does not flatten a Result returned by map', async () => {
-    const synced = ok(1).map(() => ok(2));
-    const asynced = await ok(1).map(() => Promise.resolve(ok(2)));
-
-    expect(synced).toEqual(ok(ok(2)));
-    expect(isResult(synced.unwrap())).toBe(true);
-    expect(asynced).toEqual(ok(ok(2)));
-    expect(isResult(asynced.unwrap())).toBe(true);
+  it('flattens a Result returned by map', async () => {
+    expect(ok(1).map(() => ok(2))).toEqual(ok(2));
+    expect(await ok(1).map(() => Promise.resolve(ok(2)))).toEqual(ok(2));
   });
 
   it('passes the value of an Ok to map and the error of an Err to mapErr', () => {
@@ -471,6 +479,68 @@ describe('chain methods', () => {
   it('keeps the original Result when tap and tapErr effects succeed', () => {
     expect(ok(1).tap(() => 'effect')).toEqual(ok(1));
     expect(err('failed').tapErr(() => 'effect')).toEqual(err('failed'));
+  });
+});
+
+describe('flattening a returned Result', () => {
+  it('map gives the Err or Defect the callback returned', () => {
+    expect(ok(1).map(() => err('failed'))).toEqual(err('failed'));
+    expect(ok(1).map(() => defect(cause))).toEqual(defect(cause));
+  });
+
+  it('map waits for an AsyncResult and a promise of a Result', async () => {
+    expect(await ok(1).map(() => err('failed').toAsync())).toEqual(err('failed'));
+    expect(await ok(1).map(() => Promise.resolve(err('failed')))).toEqual(err('failed'));
+  });
+
+  it('map keeps an Optional as the value', () => {
+    const result = ok(1).map(() => some(2));
+
+    expect(result.isOk()).toBe(true);
+    expect(result.unwrap()).toEqual(some(2));
+  });
+
+  it('map on an AsyncResult flattens as well', async () => {
+    expect(await ok(1).toAsync().map(() => err('failed'))).toEqual(err('failed'));
+  });
+
+  it('recover gives the Result the handler returned', async () => {
+    expect(err('missing').recover(() => ok(2))).toEqual(ok(2));
+    expect(err('missing').recover(() => err('still missing'))).toEqual(err('still missing'));
+    expect(await err('missing').recover(() => ok(2).toAsync())).toEqual(ok(2));
+  });
+
+  it('recoverIf gives the Result the handler returned', () => {
+    const handled = err('missing').recoverIf((error) => error === 'missing', () => err('still missing'));
+    const guarded = err<'missing' | 'other'>('missing').recoverIf((error): error is 'missing' => error === 'missing', () => ok(2));
+
+    expect(handled).toEqual(err('still missing'));
+    expect(guarded).toEqual(ok(2));
+  });
+
+  it('recoverDefect gives the Result the handler returned', () => {
+    expect(defect(cause).recoverDefect(() => ok(2))).toEqual(ok(2));
+    expect(defect(cause).recoverDefect(() => err('crashed'))).toEqual(err('crashed'));
+  });
+});
+
+describe('tap with an effect that returns a Result', () => {
+  it('keeps the value when the effect returns an Ok', () => {
+    expect(ok(1).tap(() => ok('saved'))).toEqual(ok(1));
+  });
+
+  it('gives the Err or Defect the effect returned', () => {
+    expect(ok(1).tap(() => err('not saved'))).toEqual(err('not saved'));
+    expect(ok(1).tap(() => defect(cause))).toEqual(defect(cause));
+  });
+
+  it('waits for an AsyncResult and a promise of a Result', async () => {
+    expect(await ok(1).tap(() => err('not saved').toAsync())).toEqual(err('not saved'));
+    expect(await ok(1).tap(() => Promise.resolve(ok('saved')))).toEqual(ok(1));
+  });
+
+  it('keeps the value when the effect returns an Optional', () => {
+    expect(ok(1).tap(() => none)).toEqual(ok(1));
   });
 });
 
@@ -621,6 +691,14 @@ describe('reject', () => {
     expect(predicate).not.toHaveBeenCalled();
   });
 
+  it('awaits an async onReject', async () => {
+    const thrown = new Error('thrown');
+
+    expect(await ok(1).reject(() => true, async () => Promise.resolve('rejected'))).toEqual(err('rejected'));
+    expect(await ok(1).reject(() => Promise.resolve(true), async () => Promise.resolve('rejected'))).toEqual(err('rejected'));
+    expect(await ok(1).reject(() => true, async () => Promise.reject(thrown))).toEqual(defect(thrown));
+  });
+
   it('removes the type of a type guard', () => {
     const result = ok<number | null>(1).reject((value): value is null => value === null, () => 'missing');
 
@@ -653,6 +731,18 @@ describe('filter', () => {
 
     expect(ok(1).filter(() => false, onReject)).toEqual(defect(thrown));
     expect(await ok(1).filter(() => Promise.resolve(false), onReject)).toEqual(defect(thrown));
+  });
+
+  it('awaits an async onReject', async () => {
+    const thrown = new Error('thrown');
+
+    expect(await ok(1).filter(() => false, async () => Promise.resolve('rejected'))).toEqual(err('rejected'));
+    expect(await ok(1).filter(() => Promise.resolve(false), async () => Promise.resolve('rejected'))).toEqual(err('rejected'));
+    expect(await ok(1).filter(() => false, async () => Promise.reject(thrown))).toEqual(defect(thrown));
+  });
+
+  it('stays sync with an async onReject when the value is kept', () => {
+    expect(ok(1).filter(() => true, async () => Promise.resolve('rejected'))).toEqual(ok(1));
   });
 
   it('narrows with a type guard', () => {
@@ -722,6 +812,22 @@ describe('terminal methods', () => {
     expect(thrown).toHaveProperty('cause', 'failed');
   });
 
+  it('unwrap describes the error in its message', () => {
+    expect(() => err({ status: 404 }).unwrap()).toThrow('Called unwrap on an Err: {"status":404}');
+  });
+
+  it('unwrap throws an UnwrapError with the given message for an Err', () => {
+    const thrown = catchThrown(() => err('failed').unwrap('User not found'));
+
+    expect(thrown).toBeInstanceOf(UnwrapError);
+    expect(thrown).toHaveProperty('message', 'User not found');
+    expect(thrown).toHaveProperty('cause', 'failed');
+  });
+
+  it('unwrap ignores the message for a Defect', () => {
+    expect(catchThrown(() => defect(cause).unwrap('User not found'))).toBe(cause);
+  });
+
   it('unwrap rethrows the original cause for a Defect', () => {
     expect(catchThrown(() => defect(cause).unwrap())).toBe(cause);
   });
@@ -735,6 +841,10 @@ describe('terminal methods', () => {
 
     expect(thrown).toBeInstanceOf(UnwrapError);
     expect(thrown).toHaveProperty('cause', 1);
+  });
+
+  it('unwrapErr describes the value in its message', () => {
+    expect(() => ok('done').unwrapErr()).toThrow('Called unwrapErr on an Ok: "done"');
   });
 
   it('unwrapErr rethrows the original cause for a Defect', () => {
@@ -1065,6 +1175,63 @@ for (const spec of OTHER_SPECS) {
   });
 }
 
+describe('or', () => {
+  it('replaces an Err with the other Result and stays sync', () => {
+    const result = err('failed').or(ok('fallback'));
+
+    expect(result).not.toBeInstanceOf(PendingResult);
+    expect(result).toEqual(ok('fallback'));
+    expect(err('failed').or(err('other'))).toEqual(err('other'));
+    expect(err('failed').or(defect(cause))).toEqual(defect(cause));
+  });
+
+  it('keeps an Ok and a Defect without inspecting the other', () => {
+    for (const receiver of [
+      ok(1),
+      defect(cause),
+    ]) {
+      const result = receiver.or(notAResult());
+
+      expect(result).not.toBeInstanceOf(PendingResult);
+      expect(result).toEqual(receiver);
+    }
+  });
+
+  it('converts an Optional', () => {
+    expect(err('failed').or(some(2))).toEqual(ok(2));
+    expectNoneError(err('failed').or(none));
+  });
+
+  it('lifts to an AsyncResult for a pending other', async () => {
+    const promised = err('failed').or(Promise.resolve(ok('next')));
+    const pending = err('failed').or(ok('next').toAsync());
+
+    expect(promised).toBeInstanceOf(PendingResult);
+    expect(await promised).toEqual(ok('next'));
+    expect(await pending).toEqual(ok('next'));
+  });
+
+  it('returns a pending value that keeps an Ok and a Defect when the other is pending', async () => {
+    for (const receiver of [
+      ok(1),
+      defect(cause),
+    ]) {
+      const result = receiver.or(Promise.resolve(ok('next')));
+
+      expect(result).toBeInstanceOf(PendingResult);
+      expect(await result).toEqual(receiver);
+    }
+  });
+
+  it('returns a Defect with the reason when the promise rejects', async () => {
+    expect(await err('failed').or(Promise.reject(cause))).toEqual(defect(cause));
+  });
+
+  it('returns a Defect with a TypeError when the other is not a Result', () => {
+    expect(err('failed').or(notAResult())).toEqual(defect(expect.any(TypeError)));
+  });
+});
+
 describe('toJSON', () => {
   it('serializes an Ok', () => {
     expect(ok(1).toJSON()).toEqual({
@@ -1073,10 +1240,25 @@ describe('toJSON', () => {
     });
   });
 
-  it('serializes an Err', () => {
+  it('serializes an Err with an error that is not an Error', () => {
     expect(err('failed').toJSON()).toEqual({
       kind: 'err',
       error: 'failed',
+      errorIsError: false,
+    });
+  });
+
+  it('serializes an Err with an Error as its name, message and stack', () => {
+    const rangeError = new RangeError('range');
+
+    expect(err(rangeError).toJSON()).toEqual({
+      kind: 'err',
+      error: {
+        name: 'RangeError',
+        message: 'range',
+        stack: rangeError.stack,
+      },
+      errorIsError: true,
     });
   });
 
@@ -1102,6 +1284,23 @@ describe('toJSON', () => {
     });
   });
 
+  it('leaves an Error with a toJSON method to that method', () => {
+    const notFound = new CodedError('missing');
+
+    expect(err(notFound).toJSON()).toEqual({
+      kind: 'err',
+      error: notFound,
+      errorIsError: false,
+    });
+    expect(defect(notFound).toJSON()).toEqual({
+      kind: 'defect',
+      cause: notFound,
+      causeIsError: false,
+    });
+    expect(JSON.stringify(err(notFound))).toBe('{"kind":"err","error":{"code":"NOT_FOUND"},"errorIsError":false}');
+    expect(JSON.stringify(defect(notFound))).toBe('{"kind":"defect","cause":{"code":"NOT_FOUND"},"causeIsError":false}');
+  });
+
   it('keeps the value of an Ok of undefined', () => {
     expect(ok(undefined).toJSON()).toEqual({
       kind: 'ok',
@@ -1111,7 +1310,7 @@ describe('toJSON', () => {
 
   it('is called by JSON.stringify', () => {
     expect(JSON.stringify(ok(1))).toBe('{"kind":"ok","value":1}');
-    expect(JSON.stringify(err('failed'))).toBe('{"kind":"err","error":"failed"}');
+    expect(JSON.stringify(err('failed'))).toBe('{"kind":"err","error":"failed","errorIsError":false}');
     expect(JSON.stringify(defect(null))).toBe('{"kind":"defect","cause":null,"causeIsError":false}');
     expect(JSON.stringify(ok(undefined))).toBe('{"kind":"ok"}');
   });
@@ -1167,7 +1366,13 @@ function expectNoneError(result: UnknownResult): void {
 describe('accepting an Optional', () => {
   it('expectResult turns a Some into an Ok of its value', () => {
     expect(expectResult(some(1))).toEqual(ok(1));
-    expect(expectResult(some(undefined))).toEqual(ok(undefined));
+    expect(expectResult(some(null))).toEqual(ok(null));
+  });
+
+  it('expectResult turns a Some of undefined into an Err of a NoneError', () => {
+    const result = expectResult(some(undefined));
+
+    expect(result.isErr() && result.error).toBeInstanceOf(NoneError);
   });
 
   it('expectResult turns None into an Err of a NoneError', () => {

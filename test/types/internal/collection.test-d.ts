@@ -7,6 +7,7 @@ import {
 import {
   type Collection,
   combineMembers,
+  type EveryMember,
   listMembers,
   type MemberOf,
   reshape,
@@ -14,7 +15,7 @@ import {
 
 describe('Collection', () => {
   it('is a readonly array or a readonly record of members', () => {
-    expectTypeOf<Collection<number>>().toEqualTypeOf<readonly number[] | Readonly<Record<string, number>>>();
+    expectTypeOf<Collection<number>>().toEqualTypeOf<readonly number[] | Readonly<Record<PropertyKey, number>>>();
   });
 
   it('accepts arrays, tuples and records', () => {
@@ -27,6 +28,25 @@ describe('Collection', () => {
 
   it('rejects a collection of another member type', () => {
     expectTypeOf<string[]>().not.toExtend<Collection<number>>();
+  });
+});
+
+describe('EveryMember', () => {
+  it('keeps the members that fit', () => {
+    expectTypeOf<EveryMember<[1, 2], number>>().toEqualTypeOf<readonly [1, 2]>();
+    expectTypeOf<EveryMember<{
+      first: 1;
+    }, number>>().toEqualTypeOf<{
+      readonly first: 1;
+    }>();
+  });
+
+  it('replaces a member that does not fit by the member type', () => {
+    expectTypeOf<EveryMember<[1, 'a'], number>>().toEqualTypeOf<readonly [1, number]>();
+  });
+
+  it('lets an unknown member pass', () => {
+    expectTypeOf<EveryMember<[unknown], number>>().toEqualTypeOf<readonly [unknown]>();
   });
 });
 
@@ -57,7 +77,7 @@ describe('listMembers', () => {
 describe('reshape', () => {
   it('takes a collection and values, and returns an array or a record', () => {
     expectTypeOf(reshape).parameters.toEqualTypeOf<[collection: Collection<unknown>, values: readonly unknown[]]>();
-    expectTypeOf(reshape).returns.toEqualTypeOf<unknown[] | Record<string, unknown>>();
+    expectTypeOf(reshape).returns.toEqualTypeOf<unknown[] | Record<PropertyKey, unknown>>();
   });
 });
 
@@ -66,8 +86,12 @@ describe('combineMembers', () => {
     expectTypeOf(combineMembers<number, string>).returns.toEqualTypeOf<string | Promise<string>>();
   });
 
+  it('asks whether a checked member decides the outcome', () => {
+    expectTypeOf(combineMembers<number, string>).parameter(2).toEqualTypeOf<(settled: number) => boolean>();
+  });
+
   it('passes the checked members to combine', () => {
-    expectTypeOf(combineMembers<number, string>).parameter(2).toEqualTypeOf<(settled: readonly number[]) => string>();
+    expectTypeOf(combineMembers<number, string>).parameter(3).toEqualTypeOf<(settled: readonly number[]) => string>();
   });
 
   it('checks one member at a time', () => {

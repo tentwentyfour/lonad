@@ -1,6 +1,6 @@
 import { isObjectLike } from './is-object-like.ts';
 
-export const OPTIONAL_BRAND: unique symbol = Symbol('lonad.optional');
+export const OPTIONAL_BRAND: unique symbol = Symbol.for('lonad.optional');
 
 export interface BrandedOptional {
   toJSON(): {

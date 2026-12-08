@@ -1,5 +1,6 @@
 import {
   type Collection,
+  type EveryMember,
   combineMembers,
   listMembers,
   type MemberOf,
@@ -10,7 +11,6 @@ import { isObjectLike } from '#lonad/internal/is-object-like';
 import { skip } from '#lonad/internal/skip';
 import type {
   AnyOnly,
-  AnyToUnknown,
   AsyncOnly,
   CollectionMode,
   IfAny,
@@ -22,6 +22,7 @@ import {
   PendingOptional,
 } from '#lonad/optional/async-optional';
 import {
+  type Defined,
   expectOptional,
   from,
   isOptional as isSettledOptional,
@@ -31,8 +32,11 @@ import {
   type Optional,
   type OptionalJSON,
   type OptionalLike,
+  type OptionalOnly,
+  type PresentValue,
   proceed,
   some,
+  someOrOptional,
   type SyncOptional,
   type UnknownOptional,
   type ValueOf,
@@ -51,9 +55,9 @@ export type OptionalCollection = Collection<OptionalLike>;
 /**
  * The values of a collection of Optionals, in the shape of the collection: what `Optional.all` gives.
  */
-export type AllValues<Optionals> = {
-  -readonly [Key in keyof Optionals]: ValueOf<Optionals[Key]>;
-};
+export type AllValues<Optionals> = Optionals extends readonly unknown[]
+  ? { -readonly [Key in keyof Optionals]: ValueOf<Optionals[Key]> }
+  : { -readonly [Key in keyof Optionals]: ValueOf<Optionals[Key]> };
 
 export {
   from,
@@ -65,41 +69,46 @@ export {
  * Creates an Optional from the value of a Result. An AsyncResult gives an AsyncOptional.
  *
  * @param result - The Result or AsyncResult.
- * @returns A `Some` of the value of an `Ok`, or `None` for an `Err` or a `Defect`.
+ * @returns A `Some` of the value of an `Ok`, or `None` for an `Err` and for an `Ok` of `undefined`.
+ * @throws The cause of a `Defect`. An AsyncOptional rejects with it.
  * @example
  * Optional.fromResult(parse(text)); // SyncOptional<Config>
  * Optional.fromResult(fetchUser(id)); // AsyncOptional<User>
  */
-export function fromResult<T>(result: SyncResult<T>): SyncOptional<T>;
-export function fromResult<T>(result: AsyncResult<T>): AsyncOptional<T>;
-export function fromResult<T>(result: Result<T>): Optional<T>;
+export function fromResult<T>(result: SyncResult<T>): SyncOptional<Defined<T>>;
+export function fromResult<T>(result: AsyncResult<T>): AsyncOptional<Defined<T>>;
+export function fromResult<T>(result: Result<T>): Optional<Defined<T>>;
 export function fromResult(result: Result<unknown>): unknown {
   return proceed(() => result, expectOptional);
 }
 
 /**
- * Creates an Optional that holds a value only when a condition holds.
+ * Creates an Optional that holds a value only when a condition holds. The value is read like `from` reads it: `undefined` and `None` are missing.
  *
  * @param condition - Whether the Optional holds the value.
- * @param value - The value, or a function that computes it, called only when the condition holds. A promise it returns makes the Optional async.
- * @returns A `Some` of the value when the condition holds, else `None`.
+ * @param value - The value, or a function that computes it, called only when the condition holds. A promise makes the Optional async.
+ * @returns A `Some` of the value when the condition holds and the value is present, else `None`.
  * @note A function is always treated as the computation of the value: to hold a function, use `Optional.some`.
  * @example
  * Optional.when(user.isAdmin, () => loadAuditLog()); // SyncOptional<AuditLog>
+ * Optional.when(ids.length > 0, () => ids[0]); // SyncOptional<string>, None for a missing element
  */
-export function when<U>(condition: boolean, compute: () => U & AnyOnly<Awaited<U>>): LiftOptional<U, AnyToUnknown<Awaited<U>>>;
-export function when<U>(condition: boolean, compute: () => U & AsyncOnly<U>): LiftOptional<U, Awaited<U>>;
-export function when<U>(condition: boolean, compute: () => U): SyncOptional<U>;
-export function when<T>(condition: boolean, value: T & AnyOnly<T>): SyncOptional<AnyToUnknown<T>>;
-export function when<T>(condition: boolean, value: T): SyncOptional<T>;
+export function when<U>(condition: boolean, compute: () => U & AnyOnly<Awaited<U>>): LiftOptional<U, PresentValue<Awaited<U>>>;
+export function when<U>(condition: boolean, compute: () => U & OptionalOnly<Awaited<U>>): LiftOptional<U, PresentValue<Awaited<U>>>;
+export function when<U>(condition: boolean, compute: () => U & AsyncOnly<U>): LiftOptional<U, Defined<Awaited<U>>>;
+export function when<U>(condition: boolean, compute: () => U): SyncOptional<Defined<U>>;
+export function when<T>(condition: boolean, value: T & AnyOnly<Awaited<T>>): LiftOptional<T, PresentValue<Awaited<T>>>;
+export function when<T>(condition: boolean, value: T & OptionalOnly<Awaited<T>>): LiftOptional<T, PresentValue<Awaited<T>>>;
+export function when<T>(condition: boolean, value: T & AsyncOnly<T>): LiftOptional<T, Defined<Awaited<T>>>;
+export function when<T>(condition: boolean, value: T): SyncOptional<Defined<T>>;
 export function when(condition: boolean, value: unknown): unknown {
   if (!condition) {
     return skip(none, [value], settleOptional);
   }
 
   return isFunction(value)
-    ? proceed(value, some)
-    : some(value);
+    ? proceed(value, someOrOptional)
+    : from(value);
 }
 
 /**
@@ -111,9 +120,9 @@ export function when(condition: boolean, value: unknown): unknown {
  * @example
  * Optional.all([from(user.firstName), from(user.lastName)]); // SyncOptional<[string, string]>
  */
-export function all<const Optionals extends OptionalCollection>(optionals: Optionals): ModeOptional<AllValues<Optionals>, CollectionMode<MemberOf<Optionals>>>;
+export function all<const Optionals extends Collection<unknown>>(optionals: Optionals & EveryMember<Optionals, OptionalLike>): ModeOptional<AllValues<Optionals>, CollectionMode<MemberOf<Optionals>>>;
 export function all(optionals: OptionalCollection): unknown {
-  return proceed(() => combineMembers(listMembers(optionals), expectOptional, (settled) => {
+  return proceed(() => combineMembers(listMembers(optionals), expectOptional, (optional) => !optional.isSome(), (settled) => {
     const found: unknown[] = [];
 
     for (const optional of settled) {
@@ -137,9 +146,9 @@ export function all(optionals: OptionalCollection): unknown {
  * @example
  * Optional.first([from(query.lang), from(user.lang), some(DEFAULT_LANG)]); // SyncOptional<string>
  */
-export function first<const Optionals extends readonly OptionalLike[]>(optionals: Optionals): ModeOptional<ValueOf<Optionals[number]>, CollectionMode<Optionals[number]>>;
+export function first<const Optionals extends readonly unknown[]>(optionals: Optionals & EveryMember<Optionals, OptionalLike>): ModeOptional<ValueOf<Optionals[number]>, CollectionMode<Optionals[number]>>;
 export function first(optionals: readonly OptionalLike[]): unknown {
-  return proceed(() => combineMembers(optionals, expectOptional, (settled) => settled.find((optional) => optional.isSome()) ?? none), expectOptional);
+  return proceed(() => combineMembers(listMembers(optionals), expectOptional, (optional) => optional.isSome(), (settled) => settled.find((optional) => optional.isSome()) ?? none), expectOptional);
 }
 
 /**
@@ -151,16 +160,16 @@ export function first(optionals: readonly OptionalLike[]): unknown {
  * @example
  * Optional.values(ids.map((id) => from(cache.get(id)))); // Value[]
  */
-export function values<const Optionals extends readonly OptionalLike[]>(optionals: Optionals): ModeValue<ValueOf<Optionals[number]>[], PlainCollectionMode<Optionals>>;
+export function values<const Optionals extends readonly unknown[]>(optionals: Optionals & EveryMember<Optionals, OptionalLike>): ModeValue<ValueOf<Optionals[number]>[], PlainCollectionMode<Optionals>>;
 export function values(optionals: readonly OptionalLike[]): unknown {
-  return combineMembers(optionals, expectOptional, (settled) => settled.flatMap((optional) => [...optional]));
+  return combineMembers(listMembers(optionals), expectOptional, () => false, (settled) => settled.flatMap((optional) => [...optional]));
 }
 
 /**
  * Converts what `Optional#toJSON` returned, for example after `JSON.parse`, back into an Optional.
  *
  * @param json - The kind, and the value of a `Some`.
- * @returns The Optional. A `Some` without a value, which is how `JSON.stringify` writes `Some(undefined)`, comes back as `Some(undefined)`.
+ * @returns The Optional. A `Some` without a value comes back as `None`: `JSON.stringify` drops a value it cannot write, like a function or a symbol.
  * @throws {TypeError} When the value is not a serialized Optional.
  * @example
  * Optional.fromJSON<User>(JSON.parse(text)); // SyncOptional<User>
@@ -169,12 +178,14 @@ export function fromJSON<J>(json: J & AnyOnly<J>): SyncOptional<unknown>;
 export function fromJSON<T>(json: IfAny<T, OptionalJSON<T>>): SyncOptional<unknown>;
 export function fromJSON<T>(json: OptionalJSON<T>): SyncOptional<T>;
 export function fromJSON(json: unknown): UnknownOptional {
-  if (isObjectLike(json) && 'kind' in json) {
-    if (json.kind === 'none') {
+  if (isObjectLike(json) && Object.hasOwn(json, 'kind')) {
+    const kind: unknown = Reflect.get(json, 'kind');
+
+    if (kind === 'none') {
       return none;
     }
 
-    if (json.kind === 'some') {
+    if (kind === 'some') {
       return some(Object.hasOwn(json, 'value')
         ? Reflect.get(json, 'value')
         : undefined);

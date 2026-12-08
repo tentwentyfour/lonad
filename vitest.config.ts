@@ -8,7 +8,7 @@ const COVERAGE_THRESHOLD = 100;
 const config: ViteUserConfig = defineConfig({
   ssr: {
     resolve: {
-      conditions: ['source'],
+      conditions: ['lonad-source'],
     },
   },
   test: {

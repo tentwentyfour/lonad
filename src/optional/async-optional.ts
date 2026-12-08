@@ -14,7 +14,6 @@ type Settle = (produced: PromiseLike<unknown>) => unknown;
 
 const OPTIONAL_CHAIN_METHODS = [
   'map',
-  'mapNullable',
   'flatMap',
   'filter',
   'reject',
@@ -52,13 +51,15 @@ export type OptionalTerminalMethod = typeof OPTIONAL_TERMINAL_METHODS[number];
  *
  * @note It has the methods of `Optional`, with the same signatures: chaining methods return an `AsyncOptional` again (`okOr` and `okOrElse` return an `AsyncResult`), terminal methods (`unwrap`, `match`, ...) return a promise of what they return on an `Optional`. Only the type guards (`isSome`, `isNone`) are missing, since they cannot narrow a pending value: `await` it first. It rejects when a callback of the chain threw or rejected; `okOr` and `okOrElse` turn that into a `Defect`.
  * @example
- * const city = await from(user.address).mapNullable(lookupCity).prop('name'); // Optional<string>
- * const name = await from(user.address).mapNullable(lookupCity).prop('name').unwrapOr('unknown'); // string
+ * const city = await from(user.address).map(lookupCity).prop('name'); // Optional<string>
+ * const name = await from(user.address).map(lookupCity).prop('name').unwrapOr('unknown'); // string
  */
-export interface AsyncOptional<T> extends Pick<OptionalCore<T>, OptionalChainMethod | OptionalTerminalMethod>, PromiseLike<SyncOptional<T>> {}
+export interface AsyncOptional<T> extends Pick<OptionalCore<T>, OptionalChainMethod | OptionalTerminalMethod>, Promise<SyncOptional<T>> {}
 
-export class PendingOptional implements PromiseLike<UnknownOptional> {
-  readonly #settled: PromiseLike<UnknownOptional>;
+export class PendingOptional implements Promise<UnknownOptional> {
+  readonly [Symbol.toStringTag]: string = 'AsyncOptional';
+
+  readonly #settled: Promise<UnknownOptional>;
 
   /**
    * Wraps a promise of an Optional. Its chaining methods are installed by `delegateOptionalMethods`.
@@ -67,7 +68,7 @@ export class PendingOptional implements PromiseLike<UnknownOptional> {
    * @internal
    */
   constructor(settled: PromiseLike<UnknownOptional>) {
-    this.#settled = settled;
+    this.#settled = Promise.resolve(settled);
   }
 
   /**
@@ -77,8 +78,28 @@ export class PendingOptional implements PromiseLike<UnknownOptional> {
    * @param onRejected - Called when a callback of the chain threw or rejected.
    * @returns A promise of whatever the handlers return.
    */
-  then<A = UnknownOptional, B = never>(onFulfilled?: FulfilledHandler<A>, onRejected?: RejectedHandler<B>): PromiseLike<A | B> {
+  then<A = UnknownOptional, B = never>(onFulfilled?: FulfilledHandler<A>, onRejected?: RejectedHandler<B>): Promise<A | B> {
     return this.#settled.then(onFulfilled, onRejected);
+  }
+
+  /**
+   * Handles a rejection, like `Promise#catch`: an AsyncOptional rejects when a callback of the chain threw or rejected.
+   *
+   * @param onRejected - Called with the reason of the rejection.
+   * @returns A promise of the settled Optional, or of what the handler returns.
+   */
+  catch<B = never>(onRejected?: RejectedHandler<B>): Promise<UnknownOptional | B> {
+    return this.#settled.catch(onRejected);
+  }
+
+  /**
+   * Runs a callback once the Optional is settled or rejected, like `Promise#finally`.
+   *
+   * @param onFinally - Called once the Optional is settled or rejected.
+   * @returns A promise of the settled Optional.
+   */
+  finally(onFinally?: (() => void) | null): Promise<UnknownOptional> {
+    return this.#settled.finally(onFinally);
   }
 }
 

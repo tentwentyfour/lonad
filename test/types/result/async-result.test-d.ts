@@ -32,6 +32,10 @@ declare const fallbackAsync: (error: string) => AsyncResult<boolean, TimeoutErro
 declare const mixedNumber: SyncResult<number | string, string>;
 declare const maybeNumber: AsyncResult<number | string, string>;
 
+function returnedAsPromise(value: number): Promise<SyncResult<string, TimeoutError>> {
+  return loadAsync(value);
+}
+
 function isNotFound(error: NotFoundError | TimeoutError): error is NotFoundError {
   return error.kind === 'not-found';
 }
@@ -45,8 +49,12 @@ describe('awaiting', () => {
     expectTypeOf(await chain).toEqualTypeOf<SyncResult<number, string>>();
   });
 
-  it('is a PromiseLike of a Result', () => {
-    expectTypeOf(chain).toExtend<PromiseLike<SyncResult<number, string>>>();
+  it('is a Promise of a Result', () => {
+    expectTypeOf(chain).toExtend<Promise<SyncResult<number, string>>>();
+  });
+
+  it('can be returned where a Promise of a Result is declared', () => {
+    expectTypeOf(returnedAsPromise(1)).toEqualTypeOf<Promise<SyncResult<string, TimeoutError>>>();
   });
 
   it('defaults the error to unknown', () => {
@@ -138,7 +146,7 @@ describe('recoverIf', () => {
   });
 
   it('passes the guarded error to the handler', () => {
-    chainWithErrors.recoverIf(isNotFound, (error) => {
+    void chainWithErrors.recoverIf(isNotFound, (error) => {
       expectTypeOf(error).toEqualTypeOf<NotFoundError>();
 
       return 0;

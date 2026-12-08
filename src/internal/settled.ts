@@ -4,7 +4,7 @@ import { isPromiseLike } from './is-promise-like.ts';
 type FulfilledHandler = ((value: unknown) => unknown) | null | undefined;
 type RejectedHandler = ((reason: unknown) => unknown) | null | undefined;
 
-export const SETTLED_BRAND: unique symbol = Symbol('lonad.settled');
+export const SETTLED_BRAND: unique symbol = Symbol.for('lonad.settled');
 
 /**
  * Makes every instance of a class awaitable: awaiting an instance resolves to a non-awaitable copy of it.

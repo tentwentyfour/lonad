@@ -1,13 +1,9 @@
 import * as optionalStatics from '#lonad/optional/optional';
-import type {
-  Optional as OptionalUnion,
-  SyncOptional as SyncOptionalUnion,
-} from '#lonad/optional/optional-core';
+import type { AsyncOptional } from '#lonad/optional/async-optional';
+import type { SyncOptional } from '#lonad/optional/optional-core';
 import * as resultStatics from '#lonad/result/result';
-import type {
-  Result as ResultUnion,
-  SyncResult as SyncResultUnion,
-} from '#lonad/result/result-core';
+import type { AsyncResult } from '#lonad/result/async-result';
+import type { SyncResult } from '#lonad/result/result-core';
 
 export type { ErrorJSON } from '#lonad/internal/error-json';
 export {
@@ -26,12 +22,14 @@ export {
   None,
   some,
   Some,
+  type Defined,
   type LiftOptional,
   type ModeOptional,
   type OptionalLike,
   type OptionalJSON,
   type OptionalMatcher,
   type PresentValue,
+  type SyncOptional,
   type ValueOf,
 } from '#lonad/optional/optional-core';
 export type { AsyncResult } from '#lonad/result/async-result';
@@ -40,6 +38,7 @@ export type {
   AllOk,
   ResultCollection,
   ResultPartition,
+  ValidateErr,
 } from '#lonad/result/result';
 export {
   Defect,
@@ -54,16 +53,8 @@ export {
   type ResultJSON,
   type ResultLike,
   type ResultMatcher,
+  type SyncResult,
 } from '#lonad/result/result-core';
-
-/**
- * A value that might be missing: a `Some` holding a value of type `T`, or `None`.
- *
- * @note `Some` can hold any value, `undefined` included. Only `from`, `mapNullable` and `prop` treat `null` and `undefined` as missing.
- * @example
- * const nickname: SyncOptional<string> = from(user.nickname);
- */
-export type SyncOptional<T> = SyncOptionalUnion<T>;
 
 /**
  * Any Optional: a `SyncOptional` or an `AsyncOptional`. Every method works on it, and gives you back a `SyncOptional` or an `AsyncOptional` like the one it was called on.
@@ -74,16 +65,7 @@ export type SyncOptional<T> = SyncOptionalUnion<T>;
  *   return user.map((found) => found.name);
  * }
  */
-export type Optional<T> = OptionalUnion<T>;
-
-/**
- * The outcome of an operation: an `Ok` holding a value of type `T`, an `Err` holding an error of type `E`, or a `Defect` holding the cause of a throw or a rejection.
- *
- * @note A `Defect` is not part of `E`: the error-side methods skip it, and `tapDefect`, `recoverDefect` and `catchDefect` handle it.
- * @example
- * const parsed: SyncResult<number, InvalidAge> = parseAge(input);
- */
-export type SyncResult<T, E = unknown> = SyncResultUnion<T, E>;
+export type Optional<T> = SyncOptional<T> | AsyncOptional<T>;
 
 /**
  * Any Result: a `SyncResult` or an `AsyncResult`. Every method works on it, and gives you back a `SyncResult` or an `AsyncResult` like the one it was called on.
@@ -94,7 +76,7 @@ export type SyncResult<T, E = unknown> = SyncResultUnion<T, E>;
  *   return user.map((found) => found.name);
  * }
  */
-export type Result<T, E = unknown> = ResultUnion<T, E>;
+export type Result<T, E = unknown> = SyncResult<T, E> | AsyncResult<T, E>;
 
 /**
  * The functions that create, combine and check Optionals: `some`, `none`, `from`, `fromResult`, `when`, `all`, `first`, `values`, `fromJSON` and `isOptional`.
@@ -107,7 +89,7 @@ export type Result<T, E = unknown> = ResultUnion<T, E>;
 export const Optional: typeof optionalStatics = optionalStatics;
 
 /**
- * The functions that create, combine and check Results: `ok`, `err`, `try`, `fromPromise`, `fromNullable`, `all`, `any`, `partition`, `fromJSON` and `isResult`.
+ * The functions that create, combine and check Results: `ok`, `err`, `try`, `fromPromise`, `fromNullable`, `all`, `any`, `validate`, `partition`, `fromJSON` and `isResult`.
  *
  * @note The module namespace behind it cannot be changed: assigning to a member fails.
  * @example

@@ -18,6 +18,8 @@ import {
   type Defect,
   type Err,
   type ErrOf,
+  type FlatErr,
+  type FlatOk,
   type LiftResult,
   type ModeResult,
   ok,
@@ -58,7 +60,33 @@ declare const returnAny: () => ReturnType<typeof JSON.parse>;
 declare const returnAnyAsync: () => Promise<ReturnType<typeof JSON.parse>>;
 declare const loadNumber: (value: number) => Promise<number>;
 declare const branches: SyncResult<number, never> | SyncResult<never, 'negative'>;
+declare const tagsResult: SyncResult<string | string[], 'e'>;
+declare const readonlyListResult: SyncResult<string | readonly number[], 'e'>;
+declare const toParseError: (error: NotFoundError) => ParseError;
+declare const fromNumber: (error: number) => ParseError;
+declare const fromAnything: (error: unknown) => Promise<ParseError>;
+declare const validate: (value: number) => number | SyncResult<never, 'negative'>;
+declare const validateAsync: (value: number) => Promise<number | SyncResult<never, 'negative'>>;
+declare const fallbackOrFail: (error: unknown) => boolean | SyncResult<never, ParseError>;
 declare const threeBranches: SyncResult<number, never> | SyncResult<never, 'a'> | SyncResult<never, 'b'>;
+
+function reportErrors(errors: string[]): string {
+  return errors.join(', ');
+}
+
+function lock(): SyncResult<void, 'locked'> {
+  return ok();
+}
+
+function positiveValue<T, E>(source: SyncResult<T, E>): T | null {
+  return source.isOkAnd(Boolean)
+    ? source.value
+    : null;
+}
+
+function keepError<T, E>(source: SyncResult<T, E>): SyncResult<T, E> {
+  return source.mapErr((error) => error);
+}
 
 function isNotFound(error: NotFoundError | TimeoutError): error is NotFoundError {
   return error.kind === 'not-found';
@@ -161,7 +189,7 @@ describe('error accumulation', () => {
   });
 
   it('flatMap passes the typed error of the step to the mapper', () => {
-    result.flatMap(loadAsync, (error) => {
+    void result.flatMap(loadAsync, (error) => {
       expectTypeOf(error).toEqualTypeOf<NotFoundError>();
 
       return error.kind;
@@ -178,6 +206,18 @@ describe('error accumulation', () => {
     expectTypeOf(mapped).toEqualTypeOf<SyncResult<string, string>>();
   });
 
+  it('flatMap takes an error mapper passed by name, after a callback with an untyped parameter', () => {
+    expectTypeOf(result.flatMap((value) => loadAsync(value), toParseError)).toEqualTypeOf<AsyncResult<string, string | ParseError>>();
+    expectTypeOf(result.flatMap((value) => loadAsync(value), fromAnything)).toEqualTypeOf<AsyncResult<string, string | ParseError>>();
+  });
+
+  it('flatMap rejects an error mapper passed by name that does not take the error of the step', () => {
+    expectTypeOf<SyncResult<number, string>['flatMap']>().toBeFunction();
+
+    // @ts-expect-error the error of the step is a NotFoundError, not a number
+    void result.flatMap((value) => loadAsync(value), fromNumber);
+  });
+
   it('flatMap with an async error mapper gives a Result, since the mapper only runs for an Err', () => {
     expectTypeOf(result.flatMap(() => ok(true), () => Promise.resolve(new ParseError()))).toEqualTypeOf<Result<boolean, string | ParseError>>();
   });
@@ -186,7 +226,7 @@ describe('error accumulation', () => {
     expectTypeOf<SyncResult<number, string>['flatMap']>().toBeFunction();
 
     // @ts-expect-error the callback must return a Result
-    result.flatMap((value) => value);
+    void result.flatMap((value) => value);
   });
 
   it('orElse replaces the error with the error of the callback', () => {
@@ -199,6 +239,34 @@ describe('error accumulation', () => {
 
   it('orElse with a callback that cannot fail removes the error', () => {
     expectTypeOf(result.orElse(() => ok('fallback'))).toEqualTypeOf<SyncResult<number | string, never>>();
+  });
+});
+
+describe('or', () => {
+  it('replaces the error with the error of the other Result', () => {
+    expectTypeOf(result.or(fallbackSync('x'))).toEqualTypeOf<SyncResult<number | boolean, ParseError>>();
+  });
+
+  it('removes the error with an Ok', () => {
+    expectTypeOf(err('failed').or(ok(1))).toEqualTypeOf<SyncResult<number, never>>();
+  });
+
+  it('gives an AsyncResult for an AsyncResult or a promise of a Result', () => {
+    expectTypeOf(result.or(loadAsync(1))).toEqualTypeOf<AsyncResult<number | string, NotFoundError>>();
+    expectTypeOf(result.or(loadPromise(1))).toEqualTypeOf<AsyncResult<number | string, TimeoutError>>();
+  });
+
+  it('keeps an AsyncResult async', () => {
+    expectTypeOf(pending.or(ok(1))).toEqualTypeOf<AsyncResult<number, never>>();
+  });
+
+  it('turns None into a NoneError', () => {
+    expectTypeOf(result.or(some('fallback'))).toEqualTypeOf<SyncResult<number | string, NoneError>>();
+  });
+
+  it('rejects something else than a Result or an Optional', () => {
+    // @ts-expect-error a number is not a Result
+    expectTypeOf(result.or(1)).toBeObject();
   });
 });
 
@@ -266,7 +334,27 @@ describe('match', () => {
       defect: () => false,
     });
 
-    expectTypeOf(matched).toEqualTypeOf<number | string | boolean>();
+    expectTypeOf(matched).toEqualTypeOf<number | string | false>();
+  });
+
+  it('keeps literal returns', () => {
+    const status = result.match({
+      ok: () => 'active',
+      err: () => 'inactive',
+      defect: () => 'broken',
+    });
+
+    expectTypeOf(status).toEqualTypeOf<'active' | 'inactive' | 'broken'>();
+  });
+
+  it('does not make returned objects readonly', () => {
+    const matched = result.match({
+      ok: (value) => ({ items: [value] }),
+      err: () => null,
+      defect: () => undefined,
+    });
+
+    expectTypeOf(matched).toEqualTypeOf<{ items: number[] } | null | undefined>();
   });
 
   it('types the handler arguments', () => {
@@ -319,6 +407,26 @@ describe('filter', () => {
     expectTypeOf(result.filter((value) => Promise.resolve(value > 0), () => new ParseError()))
       .toEqualTypeOf<AsyncResult<number, string | ParseError>>();
   });
+
+  it('gives a Result, sync or async, with an async onReject', () => {
+    expectTypeOf(result.filter((value) => value > 0, async () => Promise.resolve(new ParseError())))
+      .toEqualTypeOf<Result<number, string | ParseError>>();
+    expectTypeOf(result.filter(isPositive, async () => Promise.resolve(new ParseError())))
+      .toEqualTypeOf<Result<number & { readonly positive: true }, string | ParseError>>();
+  });
+
+  it('gives an AsyncResult with an async predicate and an async onReject', () => {
+    expectTypeOf(result.filter((value) => Promise.resolve(value > 0), async () => Promise.resolve(new ParseError())))
+      .toEqualTypeOf<AsyncResult<number, string | ParseError>>();
+    expectTypeOf(pending.filter((value) => value > 0, async () => Promise.resolve(new ParseError())))
+      .toEqualTypeOf<AsyncResult<number, string | ParseError>>();
+  });
+
+  it('does not let any in through a type guard to any[]', () => {
+    expectTypeOf(ok<unknown>([1]).filter(Array.isArray, () => 'not a list')).toEqualTypeOf<SyncResult<unknown[], 'not a list'>>();
+    expectTypeOf(tagsResult.filter(Array.isArray, () => 'not a list')).toEqualTypeOf<SyncResult<string[], 'e' | 'not a list'>>();
+    expectTypeOf(readonlyListResult.filter(Array.isArray, () => 'not a list')).toEqualTypeOf<SyncResult<readonly number[], 'e' | 'not a list'>>();
+  });
 });
 
 describe('reject', () => {
@@ -344,28 +452,97 @@ describe('reject', () => {
     expectTypeOf(result.reject((value) => Promise.resolve(value > 0), () => new ParseError()))
       .toEqualTypeOf<AsyncResult<number, string | ParseError>>();
   });
+
+  it('gives a Result, sync or async, with an async onReject', () => {
+    expectTypeOf(result.reject((value) => value > 0, async () => Promise.resolve(new ParseError())))
+      .toEqualTypeOf<Result<number, string | ParseError>>();
+    expectTypeOf(nullableResult.reject(isNullValue, async () => Promise.resolve(new ParseError())))
+      .toEqualTypeOf<Result<number, string | ParseError>>();
+  });
+
+  it('gives an AsyncResult with an async predicate and an async onReject', () => {
+    expectTypeOf(result.reject((value) => Promise.resolve(value > 0), async () => Promise.resolve(new ParseError())))
+      .toEqualTypeOf<AsyncResult<number, string | ParseError>>();
+  });
 });
 
 describe('variant narrowing', () => {
   it('isOk narrows to Ok and exposes the value', () => {
     if (result.isOk()) {
-      expectTypeOf(result).toEqualTypeOf<Ok<number, string>>();
+      expectTypeOf(result).toEqualTypeOf<Ok<number>>();
       expectTypeOf(result.value).toEqualTypeOf<number>();
     }
   });
 
   it('isErr narrows to Err and exposes the error', () => {
     if (result.isErr()) {
-      expectTypeOf(result).toEqualTypeOf<Err<number, string>>();
+      expectTypeOf(result).toEqualTypeOf<Err<never, string>>();
       expectTypeOf(result.error).toEqualTypeOf<string>();
     }
   });
 
+  it('isOkAnd narrows to Ok and exposes the value', () => {
+    if (result.isOkAnd((value) => value > 0)) {
+      expectTypeOf(result).toExtend<Ok<number>>();
+      expectTypeOf(result.value).toEqualTypeOf<number>();
+    }
+  });
+
+  it('isErrAnd narrows to Err and exposes the error', () => {
+    if (result.isErrAnd((error) => error !== '')) {
+      expectTypeOf(result).toExtend<Err<never, string>>();
+      expectTypeOf(result.error).toEqualTypeOf<string>();
+    }
+  });
+
+  it('isOkAnd and isErrAnd do not narrow when they return false', () => {
+    if (!result.isOkAnd((value) => value > 0)) {
+      expectTypeOf(result).toEqualTypeOf<SyncResult<number, string>>();
+    }
+
+    if (!result.isErrAnd((error) => error !== '')) {
+      expectTypeOf(result).toEqualTypeOf<SyncResult<number, string>>();
+    }
+  });
+
+  it('isOkAnd narrows a generic Result and a union of branches', () => {
+    expectTypeOf(positiveValue(result)).toEqualTypeOf<number | null>();
+
+    if (branches.isOkAnd((value) => value > 0)) {
+      expectTypeOf(branches.value).toEqualTypeOf<number>();
+    }
+  });
+
+  it('isOkAnd and isErrAnd give a boolean or a promise of one on a Result that can be async', () => {
+    expectTypeOf(eitherResult.isOkAnd((value) => value > 0)).toEqualTypeOf<boolean | Promise<boolean>>();
+    expectTypeOf(eitherResult.isErrAnd((error) => error === '')).toEqualTypeOf<boolean | Promise<boolean>>();
+  });
+
   it('isDefect narrows to Defect and exposes the cause', () => {
     if (result.isDefect()) {
-      expectTypeOf(result).toEqualTypeOf<Defect<number, string>>();
+      expectTypeOf(result).toEqualTypeOf<Defect>();
       expectTypeOf(result.cause).toBeUnknown();
     }
+  });
+
+  it('a narrowed Err or Defect fits a Result with another value type', () => {
+    if (!result.isOk()) {
+      expectTypeOf(result).toExtend<SyncResult<boolean, string>>();
+    }
+  });
+
+  it('a narrowed Ok fits a Result with another error type', () => {
+    if (result.isOk()) {
+      expectTypeOf(result).toExtend<SyncResult<number, ParseError>>();
+    }
+  });
+
+  it('narrows a generic Result', () => {
+    expectTypeOf(valueOrNull(result)).toEqualTypeOf<number | null>();
+  });
+
+  it('matches a generic Result', () => {
+    expectTypeOf(matchedGeneric(result)).toEqualTypeOf<number | string | null>();
   });
 
   it('does not expose the value without narrowing', () => {
@@ -454,6 +631,50 @@ describe('constructors', () => {
 
     expectTypeOf(total).toEqualTypeOf<SyncResult<number, 'negative'>>();
   });
+
+  it('ok without a value gives a Result of void', () => {
+    expectTypeOf(ok()).toEqualTypeOf<SyncResult<void, never>>();
+    expectTypeOf(ok<void, 'locked'>()).toEqualTypeOf<SyncResult<void, 'locked'>>();
+  });
+
+  it('ok without a value can be returned as a Result of void', () => {
+    expectTypeOf(lock).returns.toEqualTypeOf<SyncResult<void, 'locked'>>();
+  });
+
+  it('ok without a value does not fit a Result of another value type', () => {
+    // @ts-expect-error undefined is not a number
+    expectTypeOf(ok()).toExtend<SyncResult<number, never>>();
+  });
+});
+
+describe('array errors', () => {
+  it('err keeps the literals of an array, but not readonly', () => {
+    expectTypeOf(err([
+      'a',
+      'b',
+    ])).toEqualTypeOf<SyncResult<never, ['a', 'b']>>();
+  });
+
+  it('mapErr returns an array that fits a mutable array', () => {
+    const listed = result.mapErr((error) => [error]);
+
+    expectTypeOf(listed).toEqualTypeOf<SyncResult<number, [string]>>();
+    expectTypeOf(listed.tapErr(reportErrors)).toEqualTypeOf<SyncResult<number, [string]>>();
+  });
+
+  it('filter, catchDefect and flatMap return arrays that fit a mutable array', () => {
+    expectTypeOf(result.filter((value) => value > 0, () => ['negative'])).toEqualTypeOf<SyncResult<number, string | ['negative']>>();
+    expectTypeOf(result.catchDefect(() => ['broken'])).toEqualTypeOf<SyncResult<number, string | ['broken']>>();
+    expectTypeOf(result.flatMap(loadAsync, () => ['missing'])).toEqualTypeOf<AsyncResult<string, string | ['missing']>>();
+  });
+
+  it('keeps an error of a type parameter in generic code', () => {
+    expectTypeOf(keepError(result)).toEqualTypeOf<SyncResult<number, string>>();
+  });
+
+  it('keeps the literals of an object', () => {
+    expectTypeOf(err({ type: 'not-found' })).toEqualTypeOf<SyncResult<never, { readonly type: 'not-found' }>>();
+  });
 });
 
 describe('OkOf and ErrOf', () => {
@@ -480,6 +701,10 @@ describe('terminal methods', () => {
 
   it('unwrap gives the value', () => {
     expectTypeOf(result.unwrap()).toEqualTypeOf<number>();
+  });
+
+  it('unwrap takes a message', () => {
+    expectTypeOf(result.unwrap('User not found')).toEqualTypeOf<number>();
   });
 
   it('unwrapErr gives the error', () => {
@@ -613,7 +838,7 @@ describe('toJSON', () => {
     expectTypeOf(err('failure').toJSON()).toEqualTypeOf<ResultJSON<never, 'failure'>>();
   });
 
-  it('has the four serialized shapes', () => {
+  it('has the five serialized shapes', () => {
     expectTypeOf<ResultJSON<number, string>>().toEqualTypeOf<
       | {
         kind: 'ok';
@@ -622,6 +847,12 @@ describe('toJSON', () => {
       | {
         kind: 'err';
         error: string;
+        errorIsError: false;
+      }
+      | {
+        kind: 'err';
+        error: ErrorJSON;
+        errorIsError: true;
       }
       | {
         kind: 'defect';
@@ -712,6 +943,20 @@ describe('literal errors', () => {
   });
 });
 
+function matchedGeneric<T, E>(source: SyncResult<T, E>): T | E | null {
+  return source.match({
+    ok: (value) => value,
+    err: (error) => error,
+    defect: () => null,
+  });
+}
+
+function valueOrNull<T, E>(source: SyncResult<T, E>): T | null {
+  return source.isOk()
+    ? source.value
+    : null;
+}
+
 function passedThrough<T, E>(source: SyncResult<T, E>): SyncResult<T, E> {
   return source.map((value) => value);
 }
@@ -787,6 +1032,79 @@ function wrapped<T>(value: T): SyncResult<T, string> {
 function failed<E>(error: E): SyncResult<number, E> {
   return err(error);
 }
+
+describe('a callback that returns a Result', () => {
+  it('map flattens it and adds its error', () => {
+    expectTypeOf(result.map(() => fallbackSync('x'))).toEqualTypeOf<SyncResult<boolean, string | ParseError>>();
+    expectTypeOf(result.map(loadAsync)).toEqualTypeOf<AsyncResult<string, string | NotFoundError>>();
+    expectTypeOf(result.map(loadPromise)).toEqualTypeOf<AsyncResult<string, string | TimeoutError>>();
+  });
+
+  it('map keeps an Optional as the value', () => {
+    expectTypeOf(result.map(() => some(1))).toEqualTypeOf<SyncResult<SyncOptional<number>, string>>();
+  });
+
+  it('tap adds the error of the Result and keeps the value', () => {
+    expectTypeOf(result.tap(() => fallbackSync('x'))).toEqualTypeOf<SyncResult<number, string | ParseError>>();
+    expectTypeOf(result.tap(loadAsync)).toEqualTypeOf<AsyncResult<number, string | NotFoundError>>();
+  });
+
+  it('tap with an effect that returns any keeps the Result', () => {
+    expectTypeOf(result.tap(returnAny)).toEqualTypeOf<SyncResult<number, string>>();
+  });
+
+  it('recover replaces the error with the one of the Result', () => {
+    expectTypeOf(result.recover(fallbackSync)).toEqualTypeOf<SyncResult<number | boolean, ParseError>>();
+    expectTypeOf(result.recover(fallbackAsync)).toEqualTypeOf<AsyncResult<number | boolean, ParseError>>();
+  });
+
+  it('recoverIf adds the error of the Result', () => {
+    expectTypeOf(resultWithErrors.recoverIf(isNotFound, () => err('gone'))).toEqualTypeOf<SyncResult<number, TimeoutError | 'gone'>>();
+    expectTypeOf(result.recoverIf(() => true, fallbackSync)).toEqualTypeOf<SyncResult<number | boolean, string | ParseError>>();
+  });
+
+  it('recoverDefect adds the error of the Result', () => {
+    expectTypeOf(resultWithErrors.recoverDefect(() => err('crashed'))).toEqualTypeOf<SyncResult<number, NotFoundError | TimeoutError | 'crashed'>>();
+  });
+});
+
+describe('a callback that returns a value or a Result', () => {
+  it('map flattens the Result and keeps the value', () => {
+    expectTypeOf(resultWithErrors.map(validate)).toEqualTypeOf<SyncResult<number, NotFoundError | TimeoutError | 'negative'>>();
+    expectTypeOf(resultWithErrors.map(validateAsync)).toEqualTypeOf<AsyncResult<number, NotFoundError | TimeoutError | 'negative'>>();
+    expectTypeOf(resultWithErrors.toAsync().map(validate)).toEqualTypeOf<AsyncResult<number, NotFoundError | TimeoutError | 'negative'>>();
+  });
+
+  it('map keeps a value that only sometimes is a Result', () => {
+    expectTypeOf(resultWithErrors.map((value) => value > 0
+      ? value
+      : err('negative'))).toEqualTypeOf<SyncResult<number, NotFoundError | TimeoutError | 'negative'>>();
+  });
+
+  it('tap adds the error of the Result', () => {
+    expectTypeOf(resultWithErrors.tap((value) => value > 0
+      ? undefined
+      : err('negative'))).toEqualTypeOf<SyncResult<number, NotFoundError | TimeoutError | 'negative'>>();
+  });
+
+  it('recover adds the value and keeps the error of the Result', () => {
+    expectTypeOf(result.recover(fallbackOrFail)).toEqualTypeOf<SyncResult<number | boolean, ParseError>>();
+  });
+
+  it('recoverIf adds the value and the error of the Result', () => {
+    expectTypeOf(resultWithErrors.recoverIf(isNotFound, fallbackOrFail)).toEqualTypeOf<SyncResult<number | boolean, TimeoutError | ParseError>>();
+    expectTypeOf(result.recoverIf(() => true, fallbackOrFail)).toEqualTypeOf<SyncResult<number | boolean, string | ParseError>>();
+  });
+
+  it('recoverDefect adds the value and the error of the Result', () => {
+    expectTypeOf(result.recoverDefect(fallbackOrFail)).toEqualTypeOf<SyncResult<number | boolean, string | ParseError>>();
+  });
+
+  it('FlatOk and FlatErr split the Results from the values', () => {
+    expectTypeOf<FlatOk<number | SyncResult<string, 'negative'>>>().toEqualTypeOf<number | string>();
+    expectTypeOf<FlatErr<number | SyncResult<string, 'negative'>>>().toEqualTypeOf<'negative'>();
+  });
+});
 
 describe('a union of Results from several branches', () => {
   it('map, mapErr and flatMap combine the branches', () => {

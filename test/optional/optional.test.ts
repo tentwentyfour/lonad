@@ -29,6 +29,10 @@ import {
   ok,
 } from '#lonad/result/result-core';
 
+function pendingForever(): Promise<Some<number>> {
+  return new Promise(() => undefined);
+}
+
 function callStatic(name: string, parameter: unknown): unknown {
   const method: unknown = Reflect.get(Optional, name);
 
@@ -74,23 +78,26 @@ describe('fromResult', () => {
     expect(fromResult(ok(1))).toEqual(some(1));
   });
 
-  it('keeps an undefined value of an Ok', () => {
-    const optional = fromResult(ok(undefined));
+  it('keeps a null value of an Ok', () => {
+    expect(fromResult(ok(null))).toEqual(some(null));
+  });
 
-    expect(optional.isSome()).toBe(true);
+  it('returns None for an Ok of undefined', () => {
+    expect(fromResult(ok(undefined))).toBe(none);
   });
 
   it('returns None for an Err', () => {
     expect(fromResult(err('failure'))).toBe(none);
   });
 
-  it('returns None for a Defect', () => {
+  it('throws the cause of a Defect', () => {
+    const cause = new Error('boom');
     const failed = ok(1).map(() => {
-      throw new Error('boom');
+      throw cause;
     });
 
     expect(failed.isDefect()).toBe(true);
-    expect(fromResult(failed)).toBe(none);
+    expect(() => fromResult(failed)).toThrow(cause);
   });
 });
 
@@ -108,25 +115,29 @@ describe('fromResult with an AsyncResult', () => {
     expect(await fromResult(ok(1).map((value) => Promise.resolve(value)))).toEqual(some(1));
   });
 
-  it('keeps an undefined value of an Ok', async () => {
-    const optional = await fromResult(ok(undefined).map((value) => Promise.resolve(value)));
+  it('keeps a null value of an Ok', async () => {
+    const optional = await fromResult(ok(null).map((value) => Promise.resolve(value)));
 
     expect(optional.isSome()).toBe(true);
-    expect(optional.unwrap()).toBeUndefined();
+    expect(optional.unwrap()).toBeNull();
+  });
+
+  it('resolves to None for an Ok of undefined', async () => {
+    expect(await fromResult(ok(undefined).map((value) => Promise.resolve(value)))).toEqual(none);
   });
 
   it('resolves to None for an Err', async () => {
     expect(await fromResult(ok(1).flatMap(() => Promise.resolve(err('failure'))))).toEqual(none);
   });
 
-  it('resolves to None for a Defect', async () => {
-    expect(await fromResult(ok(1).flatMap(() => Promise.resolve(defect(cause))))).toEqual(none);
+  it('rejects with the cause of a Defect', async () => {
+    await expect(fromResult(ok(1).flatMap(() => Promise.resolve(defect(cause))))).rejects.toBe(cause);
   });
 
-  it('resolves to None for a chain that became a Defect', async () => {
+  it('rejects with the cause of a chain that became a Defect', async () => {
     const result = ok(1).map(() => Promise.reject(cause));
 
-    expect(await fromResult(result)).toEqual(none);
+    await expect(fromResult(result)).rejects.toBe(cause);
   });
 
   it('keeps chaining on the PendingOptional', async () => {
@@ -139,7 +150,6 @@ describe('fromResult with an AsyncResult', () => {
   it('stays settled for a settled Result', () => {
     expect(fromResult(ok(1))).not.toBeInstanceOf(PendingOptional);
     expect(fromResult(err('failure'))).not.toBeInstanceOf(PendingOptional);
-    expect(fromResult(defect(cause))).not.toBeInstanceOf(PendingOptional);
   });
 });
 
@@ -154,8 +164,29 @@ describe('when', () => {
     expect(when(false, 'a')).toBe(none);
   });
 
-  it('keeps an undefined value', () => {
-    expect(when(true, undefined).isSome()).toBe(true);
+  it('returns None for a missing value, like from', () => {
+    expect(when(true, undefined)).toBe(none);
+    expect(when(true, none)).toBe(none);
+    expect(when(true, some('a'))).toEqual(some('a'));
+  });
+
+  it('keeps null, like from', async () => {
+    expect(when(true, null)).toEqual(some(null));
+    expect(when(true, () => null)).toEqual(some(null));
+    expect(await when(true, async () => Promise.resolve(null))).toEqual(some(null));
+  });
+
+  it('returns None when the function returns a missing value', async () => {
+    expect(when(true, () => undefined)).toBe(none);
+    expect(when(true, () => none)).toBe(none);
+    expect(await when(true, async () => Promise.resolve(undefined))).toEqual(none);
+  });
+
+  it('waits for a promise value, like from', async () => {
+    const optional = when(true, Promise.resolve('a'));
+
+    expect(optional).toBeInstanceOf(PendingOptional);
+    expect(await optional).toEqual(some('a'));
   });
 
   it('calls a function when the condition holds', () => {
@@ -258,8 +289,12 @@ describe('all', () => {
     expect(all({})).toEqual(some({}));
   });
 
-  it('keeps undefined values', () => {
-    expect(all([some(undefined)])).toEqual(some([undefined]));
+  it('keeps null values', () => {
+    expect(all([some(null)])).toEqual(some([null]));
+  });
+
+  it('returns None for a Some of undefined', () => {
+    expect(all([some(undefined)])).toBe(none);
   });
 
   it('throws a TypeError for a non-Optional member', () => {
@@ -312,6 +347,22 @@ describe('all', () => {
       Promise.reject(cause),
     ])).rejects.toBe(cause);
   });
+
+  it('checks the symbol keys of a record', () => {
+    const key = Symbol('key');
+
+    expect(all({
+      first: some(1),
+      [key]: none,
+    })).toBe(none);
+  });
+
+  it('does not wait for the members after the first None', async () => {
+    expect(await all([
+      none.toAsync(),
+      pendingForever(),
+    ])).toEqual(none);
+  });
 });
 
 describe('first', () => {
@@ -338,11 +389,18 @@ describe('first', () => {
     expect(first([])).toBe(none);
   });
 
-  it('returns a Some of undefined', () => {
+  it('returns a Some of null', () => {
     expect(first([
       none,
+      some(null),
+    ])).toEqual(some(null));
+  });
+
+  it('skips a Some of undefined', () => {
+    expect(first([
       some(undefined),
-    ]).isSome()).toBe(true);
+      some(1),
+    ])).toEqual(some(1));
   });
 
   it('throws a TypeError for a non-Optional member', () => {
@@ -377,6 +435,20 @@ describe('first', () => {
   it('rejects when a member rejects', async () => {
     await expect(first([Promise.reject(cause)])).rejects.toBe(cause);
   });
+
+  it('does not wait for the members after the first Some', async () => {
+    expect(await first([
+      some(1).toAsync(),
+      pendingForever(),
+    ])).toEqual(some(1));
+  });
+
+  it('ignores a member that rejects after the first Some', async () => {
+    expect(await first([
+      some(1),
+      Promise.reject(cause),
+    ])).toEqual(some(1));
+  });
 });
 
 describe('values', () => {
@@ -393,11 +465,18 @@ describe('values', () => {
     ]);
   });
 
-  it('includes undefined values', () => {
+  it('includes null values', () => {
+    expect(values([
+      some(null),
+      none,
+    ])).toEqual([null]);
+  });
+
+  it('skips a Some of undefined', () => {
     expect(values([
       some(undefined),
-      none,
-    ])).toEqual([undefined]);
+      some(1),
+    ])).toEqual([1]);
   });
 
   it('returns an empty array for an empty array', () => {
@@ -447,11 +526,17 @@ describe('fromJSON', () => {
     })).toBe(none);
   });
 
-  it('reads a missing value as undefined', () => {
-    const optional = callStatic('fromJSON', JSON.parse(JSON.stringify(some(undefined))));
+  it('reads a missing value as None', () => {
+    expect(callStatic('fromJSON', {
+      kind: 'some',
+    })).toBe(none);
+  });
+
+  it('reads a null value as a Some of null', () => {
+    const optional = callStatic('fromJSON', JSON.parse(JSON.stringify(some(null))));
 
     expect(optional).toBeInstanceOf(Some);
-    expect(optional).toEqual(some(undefined));
+    expect(optional).toEqual(some(null));
   });
 
   it('round-trips through JSON', () => {
@@ -480,12 +565,20 @@ describe('fromJSON', () => {
   ])('throws a TypeError for %j', (json) => {
     expect(() => callStatic('fromJSON', json)).toThrow(TypeError);
   });
+
+  it('throws a TypeError for a kind that is inherited', () => {
+    expect(() => callStatic('fromJSON', Object.create({ kind: 'none' }))).toThrow(TypeError);
+  });
+
+  it('reads a Some whose value JSON drops as None', () => {
+    expect(fromJSON(JSON.parse(JSON.stringify(some(() => 1))))).toBe(none);
+  });
 });
 
 describe('Results as members', () => {
   const cause = new Error('boom');
 
-  it('all counts an Ok as a Some and an Err or a Defect as None', () => {
+  it('all counts an Ok as a Some and an Err as None, and throws the cause of a Defect', () => {
     expect(all([
       some(1),
       ok('a'),
@@ -497,10 +590,10 @@ describe('Results as members', () => {
       some(1),
       err('failed'),
     ])).toBe(none);
-    expect(all({
+    expect(() => all({
       first: some(1),
       second: defect(cause),
-    })).toBe(none);
+    })).toThrow(cause);
   });
 
   it('all waits for an AsyncResult member', async () => {
@@ -525,7 +618,6 @@ describe('Results as members', () => {
     expect(values([
       ok(1),
       err('failed'),
-      defect(cause),
       some(3),
     ])).toEqual([
       1,
@@ -533,10 +625,17 @@ describe('Results as members', () => {
     ]);
   });
 
-  it('fromResult still converts an Ok, an Err and a Defect', () => {
+  it('values throws the cause of a Defect', () => {
+    expect(() => values([
+      ok(1),
+      defect(cause),
+    ])).toThrow(cause);
+  });
+
+  it('fromResult still converts an Ok and an Err, and throws the cause of a Defect', () => {
     expect(fromResult(ok(1))).toEqual(some(1));
     expect(fromResult(err('failed'))).toBe(none);
-    expect(fromResult(defect(cause))).toBe(none);
+    expect(() => fromResult(defect(cause))).toThrow(cause);
   });
 });
 

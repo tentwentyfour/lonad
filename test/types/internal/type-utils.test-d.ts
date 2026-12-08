@@ -5,15 +5,20 @@ import {
 } from 'vitest';
 
 import type {
+  AnyGuardOnly,
   AnyOnly,
   AnyToUnknown,
   AsyncOnly,
   CollectionMode,
-  IfAny,
+  ErrorLiteral,
+  Guarded,
   HasPromiseLike,
+  IfAny,
   IsAny,
   IsAsync,
   LiftMode,
+  LiteralReturn,
+  Matched,
   ModeValue,
   PlainCollectionMode,
 } from '#lonad/internal/type-utils';
@@ -176,6 +181,60 @@ describe('PlainCollectionMode', () => {
   it('gives undefined or a promise-like for an array that might hold promises', () => {
     expectTypeOf<PlainCollectionMode<readonly Promise<number>[]>>().toEqualTypeOf<undefined | PromiseLike<unknown>>();
     expectTypeOf<PlainCollectionMode<readonly (number | Promise<number>)[]>>().toEqualTypeOf<undefined | PromiseLike<unknown>>();
+  });
+});
+
+describe('AnyGuardOnly', () => {
+  it('is unknown for any and an array of any', () => {
+    expectTypeOf<AnyGuardOnly<ReturnType<typeof JSON.parse>>>().toEqualTypeOf<unknown>();
+    expectTypeOf<AnyGuardOnly<ReturnType<typeof JSON.parse>[]>>().toEqualTypeOf<unknown>();
+  });
+
+  it('is never for other types', () => {
+    expectTypeOf<AnyGuardOnly<string>>().toEqualTypeOf<never>();
+    expectTypeOf<AnyGuardOnly<string[]>>().toEqualTypeOf<never>();
+  });
+});
+
+describe('Guarded', () => {
+  it('keeps a guarded type without any', () => {
+    expectTypeOf<Guarded<string | number, string>>().toEqualTypeOf<string>();
+  });
+
+  it('gives the value type for a guard to any', () => {
+    expectTypeOf<Guarded<string | number, ReturnType<typeof JSON.parse>>>().toEqualTypeOf<string | number>();
+  });
+
+  it('gives the arrays of the value type for a guard to an array of any', () => {
+    expectTypeOf<Guarded<string | string[], ReturnType<typeof JSON.parse>[]>>().toEqualTypeOf<string[]>();
+  });
+
+  it('gives an array of unknown when the value type has no array', () => {
+    expectTypeOf<Guarded<unknown, ReturnType<typeof JSON.parse>[]>>().toEqualTypeOf<unknown[]>();
+    expectTypeOf<Guarded<unknown, readonly ReturnType<typeof JSON.parse>[]>>().toEqualTypeOf<readonly unknown[]>();
+  });
+});
+
+describe('LiteralReturn', () => {
+  it('accepts every type, so that a literal return is kept', () => {
+    expectTypeOf<'active'>().toExtend<LiteralReturn>();
+    expectTypeOf<{ items: number[] }>().toExtend<LiteralReturn>();
+    expectTypeOf<undefined>().toExtend<LiteralReturn>();
+  });
+});
+
+describe('ErrorLiteral', () => {
+  it('accepts every type, and mutable arrays, so that an array error is not made readonly', () => {
+    expectTypeOf<'not found'>().toExtend<ErrorLiteral>();
+    expectTypeOf<['a', 'b']>().toExtend<ErrorLiteral>();
+    expectTypeOf<{ readonly code: 'NOT_FOUND' }>().toExtend<ErrorLiteral>();
+    expectTypeOf<unknown>().toExtend<ErrorLiteral>();
+  });
+});
+
+describe('Matched', () => {
+  it('is not satisfied by a plain object, so a false result keeps the variant', () => {
+    expectTypeOf<{ kind: 'ok' }>().not.toExtend<Matched>();
   });
 });
 

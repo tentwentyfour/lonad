@@ -26,6 +26,7 @@ import {
 } from '#lonad/result/result-core';
 
 declare const maybeText: string | undefined;
+declare const maybeNullText: string | null | undefined;
 declare const anyValue: ReturnType<typeof JSON.parse>;
 declare const anyJSON: OptionalJSON<ReturnType<typeof JSON.parse>>;
 declare const returnAny: () => ReturnType<typeof JSON.parse>;
@@ -42,6 +43,8 @@ declare const optionalOrText: SyncOptional<number> | string;
 declare const eitherNumbers: readonly OptionalEither<number>[];
 declare const asyncNumbers: readonly AsyncOptional<number>[];
 
+declare function fetchHours(): Promise<number>;
+
 describe('Optional statics', () => {
   it('exposes the same constructors as the core', () => {
     expectTypeOf(Optional.some).toEqualTypeOf(some);
@@ -49,12 +52,17 @@ describe('Optional statics', () => {
     expectTypeOf(Optional.from).toEqualTypeOf(from);
   });
 
-  it('from strips null and undefined', () => {
+  it('from strips undefined and keeps null', () => {
     expectTypeOf(Optional.from(maybeText)).toEqualTypeOf<SyncOptional<string>>();
+    expectTypeOf(Optional.from(maybeNullText)).toEqualTypeOf<SyncOptional<string | null>>();
   });
 
   it('fromResult gives an Optional of the value', () => {
     expectTypeOf(Optional.fromResult(result)).toEqualTypeOf<SyncOptional<number>>();
+  });
+
+  it('fromResult strips undefined from the value and keeps null', () => {
+    expectTypeOf(Optional.fromResult(ok<number | null | undefined>(1))).toEqualTypeOf<SyncOptional<number | null>>();
   });
 
   it('fromResult on an AsyncResult gives an AsyncOptional of the value', () => {
@@ -92,6 +100,19 @@ describe('Optional.when', () => {
 
   it('gives an AsyncOptional for a function that returns a promise', () => {
     expectTypeOf(Optional.when(true, () => Promise.resolve('a'))).toEqualTypeOf<AsyncOptional<string>>();
+  });
+
+  it('treats undefined and None as missing and keeps null, like from', () => {
+    expectTypeOf(Optional.when(true, maybeText)).toEqualTypeOf<SyncOptional<string>>();
+    expectTypeOf(Optional.when(true, () => maybeText)).toEqualTypeOf<SyncOptional<string>>();
+    expectTypeOf(Optional.when(true, maybeNullText)).toEqualTypeOf<SyncOptional<string | null>>();
+    expectTypeOf(Optional.when(true, () => maybeNullText)).toEqualTypeOf<SyncOptional<string | null>>();
+    expectTypeOf(Optional.when(true, optionalNumber)).toEqualTypeOf<SyncOptional<number>>();
+    expectTypeOf(Optional.when(true, () => optionalNumber)).toEqualTypeOf<SyncOptional<number>>();
+  });
+
+  it('gives an AsyncOptional for a promise value', () => {
+    expectTypeOf(Optional.when(true, pendingText)).toEqualTypeOf<AsyncOptional<string>>();
   });
 
   it('requires a boolean condition', () => {
@@ -145,7 +166,15 @@ describe('Optional.all', () => {
     expectTypeOf(Optional.all([optionalNumber])).toEqualTypeOf<SyncOptional<[number]>>();
 
     // @ts-expect-error a number is not an Optional
-    Optional.all([1]);
+    void Optional.all([1]);
+  });
+});
+
+describe('keeping the types of a then written inside the collection', () => {
+  it('works for all, first and values', () => {
+    expectTypeOf(Optional.all([fetchHours().then((hours) => some(hours))])).toEqualTypeOf<AsyncOptional<[number]>>();
+    expectTypeOf(Optional.first([fetchHours().then((hours) => some(hours))])).toEqualTypeOf<AsyncOptional<number>>();
+    expectTypeOf(Optional.values([fetchHours().then((hours) => some(hours))])).toEqualTypeOf<Promise<number[]>>();
   });
 });
 
@@ -168,7 +197,7 @@ describe('Optional.first', () => {
     expectTypeOf(Optional.first([optionalNumber])).toEqualTypeOf<SyncOptional<number>>();
 
     // @ts-expect-error first takes a list, not a record
-    Optional.first(optionalRecord);
+    void Optional.first(optionalRecord);
   });
 });
 
@@ -212,7 +241,7 @@ describe('Optional.fromJSON', () => {
 
 describe('OptionalCollection and AllValues', () => {
   it('collects Optionals, AsyncOptionals and promises of an Optional', () => {
-    expectTypeOf<OptionalCollection>().toEqualTypeOf<readonly OptionalLike[] | Readonly<Record<string, OptionalLike>>>();
+    expectTypeOf<OptionalCollection>().toEqualTypeOf<readonly OptionalLike[] | Readonly<Record<PropertyKey, OptionalLike>>>();
   });
 
   it('maps a tuple to the tuple of its values', () => {

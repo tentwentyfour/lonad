@@ -11,7 +11,7 @@
   },
   "imports": {
     "#lonad/*": {
-      "source": "./src/*.ts",
+      "lonad-source": "./src/*.ts",
       "default": "./dist/*.js"
     },
     "#test/*": "./test/*.ts"
@@ -42,7 +42,7 @@
     "async",
     "monad"
   ],
-  "authors": [
+  "contributors": [
     {
       "name": "Florian Simon"
     },
@@ -50,6 +50,14 @@
       "name": "Marx Jason"
     }
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tentwentyfour/lonad.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tentwentyfour/lonad/issues"
+  },
+  "homepage": "https://github.com/tentwentyfour/lonad#readme",
   "engines": {
     "node": ">=22.12"
   },

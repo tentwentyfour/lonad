@@ -6,6 +6,7 @@ import {
 
 import {
   deserializeError,
+  needsSerializing,
   serializeError,
 } from '#lonad/internal/error-json';
 
@@ -15,6 +16,30 @@ class CustomError extends Error {
     this.name = 'CustomError';
   }
 }
+
+class CodedError extends Error {
+  readonly code = 'NOT_FOUND';
+
+  toJSON(): { code: string } {
+    return { code: this.code };
+  }
+}
+
+describe('needsSerializing', () => {
+  it('is true for an Error without a toJSON method', () => {
+    expect(needsSerializing(new TypeError('boom'))).toBe(true);
+    expect(needsSerializing(new CustomError('boom'))).toBe(true);
+  });
+
+  it('is false for an Error with a toJSON method', () => {
+    expect(needsSerializing(new CodedError('missing'))).toBe(false);
+  });
+
+  it('is false for a value that is not an Error', () => {
+    expect(needsSerializing('boom')).toBe(false);
+    expect(needsSerializing({ message: 'boom' })).toBe(false);
+  });
+});
 
 describe('serializeError', () => {
   it('returns the name, the message and the stack', () => {

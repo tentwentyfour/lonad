@@ -69,11 +69,17 @@ describe('some', () => {
     expect(Object.isFrozen(optional)).toBe(true);
   });
 
-  it('keeps undefined', () => {
-    const optional = some(undefined);
+  it('returns None for undefined', () => {
+    expect(some(undefined)).toBe(none);
+  });
 
-    expect(optional.isSome()).toBe(true);
-    expect(optional.unwrap()).toBeUndefined();
+  it.each([
+    0,
+    '',
+    false,
+    Number.NaN,
+  ])('keeps the falsy value %s', (value) => {
+    expect(some(value).isSome()).toBe(true);
   });
 
   it('keeps null', () => {
@@ -96,8 +102,8 @@ describe('from', () => {
     expect(from(1)).toEqual(some(1));
   });
 
-  it('returns None for null', () => {
-    expect(from(null)).toBe(none);
+  it('returns a Some of null', () => {
+    expect(from(null)).toEqual(some(null));
   });
 
   it('returns None for undefined', () => {
@@ -118,7 +124,7 @@ describe('from', () => {
 
     expect(from(optional)).toBe(optional);
     expect(from(none)).toBe(none);
-    expect(from(some(undefined))).toEqual(some(undefined));
+    expect(from(some(null))).toEqual(some(null));
   });
 
   it('keeps a Result as a value', () => {
@@ -128,10 +134,12 @@ describe('from', () => {
   it('lifts a promise to an AsyncOptional', async () => {
     const present = from(Promise.resolve(1));
     const missing = from(Promise.resolve(undefined));
+    const empty = from(Promise.resolve(null));
 
     expect(present).toBeInstanceOf(PendingOptional);
     expect(await present).toEqual(some(1));
     expect(await missing).toEqual(none);
+    expect(await empty).toEqual(some(null));
   });
 
   it('unwraps a pending Optional', async () => {
@@ -208,15 +216,41 @@ describe('map', () => {
     await expect(some(1).map(rejectCause)).rejects.toBe(cause);
   });
 
-  it('keeps undefined and null', () => {
-    expect(some(1).map(() => undefined).isSome()).toBe(true);
-    expect(some(1).map(() => null).isSome()).toBe(true);
+  it('keeps null', () => {
+    expect(some(1).map(() => null)).toEqual(some(null));
   });
 
-  it('keeps undefined resolved by an async callback', async () => {
-    const mapped = await some(1).map(() => Promise.resolve(undefined));
+  it('gives None for undefined and for a callback that returns nothing', () => {
+    expect(some(1).map(() => undefined)).toBe(none);
+    expect(some(1).map(() => {})).toBe(none);
+  });
+
+  it.each([
+    0,
+    '',
+    false,
+    Number.NaN,
+  ])('keeps the falsy value %s', (value) => {
+    expect(some(1).map(() => value).isSome()).toBe(true);
+  });
+
+  it.each([
+    0,
+    '',
+    false,
+    Number.NaN,
+  ])('keeps the async falsy value %s', async (value) => {
+    const mapped = await some(1).map(() => Promise.resolve(value));
 
     expect(mapped.isSome()).toBe(true);
+  });
+
+  it('gives None for undefined resolved by an async callback', async () => {
+    expect(await some(1).map(() => Promise.resolve(undefined))).toEqual(none);
+  });
+
+  it('keeps null resolved by an async callback', async () => {
+    expect(await some(1).map(() => Promise.resolve(null))).toEqual(some(null));
   });
 
   it('skips the callback on None', () => {
@@ -234,61 +268,20 @@ describe('map', () => {
   });
 });
 
-describe('mapNullable', () => {
-  it('transforms the value with a sync callback', () => {
-    expect(some(2).mapNullable((value) => value * 2)).toEqual(some(4));
+describe('map with a callback that returns an Optional', () => {
+  it('flattens the Optional', () => {
+    expect(some(1).map(() => some(2))).toEqual(some(2));
+    expect(some(1).map(() => none)).toBe(none);
   });
 
-  it('collapses null and undefined to None', () => {
-    expect(some(1).mapNullable(() => null)).toBe(none);
-    expect(some(1).mapNullable(() => undefined)).toBe(none);
+  it('waits for an AsyncOptional and a promise of an Optional', async () => {
+    expect(await some(1).map(() => some(2).toAsync())).toEqual(some(2));
+    expect(await some(1).map(() => Promise.resolve(none))).toEqual(none);
+    expect(await some(1).map(async () => Promise.resolve(some(2)))).toEqual(some(2));
   });
 
-  it.each([
-    0,
-    '',
-    false,
-    Number.NaN,
-  ])('keeps the falsy value %s', (value) => {
-    expect(some(1).mapNullable(() => value).isSome()).toBe(true);
-  });
-
-  it('lifts an async callback to an AsyncOptional', async () => {
-    const lifted = some(2).mapNullable((value) => Promise.resolve(value * 2));
-
-    expect(lifted).toBeInstanceOf(PendingOptional);
-    expect(await lifted).toEqual(some(4));
-  });
-
-  it('collapses nullish values of an async callback', async () => {
-    expect(await some(1).mapNullable(() => Promise.resolve(null))).toEqual(none);
-    expect(await some(1).mapNullable(() => Promise.resolve(undefined))).toEqual(none);
-  });
-
-  it.each([
-    0,
-    '',
-    false,
-    Number.NaN,
-  ])('keeps the async falsy value %s', async (value) => {
-    const mapped = await some(1).mapNullable(() => Promise.resolve(value));
-
-    expect(mapped.isSome()).toBe(true);
-  });
-
-  it('propagates a throwing callback synchronously', () => {
-    expect(() => some(1).mapNullable(throwCause)).toThrow(cause);
-  });
-
-  it('rejects the AsyncOptional for a rejecting callback', async () => {
-    await expect(some(1).mapNullable(rejectCause)).rejects.toBe(cause);
-  });
-
-  it('skips the callback on None', () => {
-    const transform = vi.fn<(value: number) => number>(identity);
-
-    expect(none.mapNullable(transform)).toBe(none);
-    expect(transform).not.toHaveBeenCalled();
+  it('keeps a Result as the value', () => {
+    expect(some(1).map(() => ok(2)).unwrap()).toEqual(ok(2));
   });
 });
 
@@ -554,33 +547,16 @@ describe('and', () => {
   });
 });
 
-describe('collapsing a returned Optional', () => {
-  it('mapNullable returns the Optional the callback returned', () => {
-    expect(some(1).mapNullable(() => none)).toBe(none);
-    expect(some(1).mapNullable(() => some(2))).toEqual(some(2));
-  });
-
-  it('mapNullable collapses an async None', async () => {
-    expect(await some(1).mapNullable(async () => Promise.resolve(none))).toEqual(none);
-  });
-
-  it('prop returns an Optional property as it is', () => {
-    expect(some({
-      inner: none,
-    }).prop('inner')).toBe(none);
-    expect(some({
-      inner: some(2),
-    }).prop('inner')).toEqual(some(2));
-  });
-});
-
 describe('prop', () => {
   it('reads a property of a Some', () => {
     expect(some({ name: 'Ada' }).prop('name')).toEqual(some('Ada'));
   });
 
-  it('collapses a null or undefined property to None', () => {
-    expect(some({ name: null }).prop('name')).toBe(none);
+  it('keeps a null property', () => {
+    expect(some({ name: null }).prop('name')).toEqual(some(null));
+  });
+
+  it('gives None for an undefined property', () => {
     expect(some({ name: undefined }).prop('name')).toBe(none);
   });
 
@@ -591,6 +567,11 @@ describe('prop', () => {
     Number.NaN,
   ])('keeps the falsy property %s', (value) => {
     expect(some({ value }).prop('value').isSome()).toBe(true);
+  });
+
+  it('flattens an Optional property', () => {
+    expect(some({ inner: none }).prop('inner')).toBe(none);
+    expect(some({ inner: some(2) }).prop('inner')).toEqual(some(2));
   });
 
   it('returns None for None', () => {
@@ -636,8 +617,13 @@ describe('unwrapOr, unwrapOrElse, toNullable and toUndefined', () => {
     expect(none.toUndefined()).toBeUndefined();
   });
 
-  it('keeps an undefined value of a Some', () => {
-    expect(some(undefined).toNullable()).toBeUndefined();
+  it('keeps null as the value of a Some', () => {
+    expect(some(null).toNullable()).toBeNull();
+    expect(some(null).toUndefined()).toBeNull();
+  });
+
+  it('gives null for a Some of undefined', () => {
+    expect(some(undefined).toNullable()).toBeNull();
   });
 });
 
@@ -709,10 +695,6 @@ describe('a skipped async input', () => {
       invoke: (callback: () => Promise<number>) => none.map(callback),
     },
     {
-      name: 'mapNullable',
-      invoke: (callback: () => Promise<number>) => none.mapNullable(callback),
-    },
-    {
       name: 'flatMap',
       invoke: (callback: () => Promise<number>) => none.flatMap(async () => some(await callback())),
     },
@@ -772,11 +754,16 @@ describe('zip', () => {
     ]));
   });
 
-  it('keeps undefined values', () => {
-    expect(some(undefined).zip(some(undefined))).toEqual(some([
-      undefined,
-      undefined,
+  it('keeps null values', () => {
+    expect(some(null).zip(some(null))).toEqual(some([
+      null,
+      null,
     ]));
+  });
+
+  it('returns None for a Some of undefined', () => {
+    expect(some(undefined).zip(some(1))).toBe(none);
+    expect(some(1).zip(some(undefined))).toBe(none);
   });
 
   it('returns None when the other is None', () => {
@@ -850,9 +837,14 @@ describe('xor', () => {
     expect(none.xor(none)).toBe(none);
   });
 
-  it('treats Some(undefined) as a Some', () => {
-    expect(some(undefined).xor(none).isSome()).toBe(true);
-    expect(none.xor(some(undefined)).isSome()).toBe(true);
+  it('treats Some(null) as a Some', () => {
+    expect(some(null).xor(none).isSome()).toBe(true);
+    expect(none.xor(some(null)).isSome()).toBe(true);
+  });
+
+  it('treats a Some of undefined as None', () => {
+    expect(some(undefined).xor(none)).toBe(none);
+    expect(none.xor(some(undefined))).toBe(none);
   });
 
   it('throws a TypeError for a non-Optional other, also on None', () => {
@@ -890,20 +882,24 @@ describe('toJSON', () => {
     });
   });
 
-  it('keeps an undefined value of a Some', () => {
-    const json = some(undefined).toJSON();
-
-    expect(json).toEqual({
+  it('keeps a null value of a Some', () => {
+    expect(some(null).toJSON()).toEqual({
       kind: 'some',
-      value: undefined,
+      value: null,
     });
-    expect(Object.hasOwn(json, 'value')).toBe(true);
+  });
+
+  it('describes a Some of undefined as None', () => {
+    expect(some(undefined).toJSON()).toEqual({
+      kind: 'none',
+    });
   });
 
   it('is used by JSON.stringify', () => {
     expect(JSON.stringify(some({ count: 1 }))).toBe('{"kind":"some","value":{"count":1}}');
     expect(JSON.stringify(none)).toBe('{"kind":"none"}');
-    expect(JSON.stringify(some(undefined))).toBe('{"kind":"some"}');
+    expect(JSON.stringify(some(null))).toBe('{"kind":"some","value":null}');
+    expect(JSON.stringify(some(undefined))).toBe('{"kind":"none"}');
   });
 });
 
@@ -912,8 +908,12 @@ describe('iterator', () => {
     expect([...some(1)]).toEqual([1]);
   });
 
-  it('yields an undefined value of a Some', () => {
-    expect([...some(undefined)]).toEqual([undefined]);
+  it('yields a null value of a Some', () => {
+    expect([...some(null)]).toEqual([null]);
+  });
+
+  it('yields nothing for a Some of undefined', () => {
+    expect([...some(undefined)]).toEqual([]);
   });
 
   it('yields nothing for None', () => {
@@ -932,14 +932,21 @@ describe('iterator', () => {
 });
 
 describe('accepting a Result', () => {
-  it('flatMap turns an Ok into a Some, and an Err or a Defect into None', () => {
+  it('flatMap turns an Ok into a Some and an Err into None', () => {
     expect(some(1).flatMap((value) => ok(value + 1))).toEqual(some(2));
     expect(some(1).flatMap(() => err('failed'))).toBe(none);
-    expect(some(1).flatMap(() => defect(cause))).toBe(none);
   });
 
-  it('flatMap keeps an Ok of undefined as a Some', () => {
-    expect(some(1).flatMap(() => ok(undefined))).toEqual(some(undefined));
+  it('flatMap throws the cause of a Defect', () => {
+    expect(() => some(1).flatMap(() => defect(cause))).toThrow(cause);
+  });
+
+  it('flatMap keeps an Ok of null as a Some', () => {
+    expect(some(1).flatMap(() => ok(null))).toEqual(some(null));
+  });
+
+  it('flatMap turns an Ok of undefined into None', () => {
+    expect(some(1).flatMap(() => ok(undefined))).toBe(none);
   });
 
   it('flatMap converts an AsyncResult and a promise of a Result', async () => {
@@ -1048,7 +1055,7 @@ function describeValue(value: unknown): object {
 }
 
 function lift(value: unknown): SyncOptional<unknown[]> {
-  return value === null
+  return value === null || value === undefined
     ? none
     : some(wrap(value));
 }

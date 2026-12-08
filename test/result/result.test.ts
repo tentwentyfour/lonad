@@ -41,8 +41,16 @@ function hideAsThenable<T>(promise: Promise<T>): PromiseLike<T> {
   };
 }
 
+class CodedError extends Error {
+  readonly code = 'NOT_FOUND';
+
+  toJSON(): { code: string } {
+    return { code: this.code };
+  }
+}
+
 describe('Result statics', () => {
-  it('exposes all, any, err, fromJSON, fromNullable, fromPromise, isResult, ok, partition and try', () => {
+  it('exposes all, any, err, fromJSON, fromNullable, fromPromise, isResult, ok, partition, try and validate', () => {
     expect(Object.keys(Result).toSorted()).toEqual([
       'all',
       'any',
@@ -54,6 +62,7 @@ describe('Result statics', () => {
       'ok',
       'partition',
       'try',
+      'validate',
     ]);
   });
 
@@ -150,6 +159,29 @@ describe('Result.try', () => {
   });
 });
 
+describe('Result.try with a function that returns a Result', () => {
+  it('flattens the Result', () => {
+    expect(Result.try(() => ok(1))).toEqual(ok(1));
+    expect(Result.try(() => err('failed'))).toEqual(err('failed'));
+  });
+
+  it('flattens an AsyncResult', async () => {
+    expect(await Result.try(() => err('failed').toAsync())).toEqual(err('failed'));
+  });
+
+  it('keeps an Optional as the value', () => {
+    expect(Result.try(() => some(1)).unwrap()).toEqual(some(1));
+  });
+
+  it('does not pass a returned Defect to onThrow', () => {
+    const cause = new Error('boom');
+    const onThrow = vi.fn<() => string>(() => 'thrown');
+
+    expect(Result.try(() => defect(cause), onThrow)).toEqual(defect(cause));
+    expect(onThrow).not.toHaveBeenCalled();
+  });
+});
+
 describe('Result.fromPromise', () => {
   const cause = new Error('boom');
 
@@ -215,11 +247,20 @@ describe('Result.fromPromise', () => {
     expect(await Result.fromPromise(rejecting)).toEqual(defect(cause));
   });
 
-  it('keeps a Result as the value of an Ok', async () => {
-    const result = await Result.fromPromise(Promise.resolve(ok(1)));
+  it('flattens a promise of a Result', async () => {
+    expect(await Result.fromPromise(Promise.resolve(ok(1)))).toEqual(ok(1));
+    expect(await Result.fromPromise(Promise.resolve(err('failed')))).toEqual(err('failed'));
+  });
 
-    expect(result.isOk()).toBe(true);
-    expect(result.unwrap()).toEqual(ok(1));
+  it('flattens an AsyncResult', async () => {
+    expect(await Result.fromPromise(err('failed').toAsync())).toEqual(err('failed'));
+  });
+
+  it('does not pass a Defect the promise resolved to to onReject', async () => {
+    const onReject = vi.fn<() => string>(() => 'rejected');
+
+    expect(await Result.fromPromise(Promise.resolve(defect(cause)), onReject)).toEqual(defect(cause));
+    expect(onReject).not.toHaveBeenCalled();
   });
 
   it('chains like any other AsyncResult', async () => {
@@ -294,6 +335,15 @@ const UNHANDLED_REJECTION_TURNS = 5;
 function notAResult(): UnknownResult;
 function notAResult(): unknown {
   return 5;
+}
+
+function aSet(): readonly UnknownResult[];
+function aSet(): unknown {
+  return new Set([err('boom')]);
+}
+
+function pendingForever(): Promise<UnknownResult> {
+  return new Promise(() => undefined);
 }
 
 function parseJSON(text: string): ResultJSON<unknown, unknown>;
@@ -512,6 +562,43 @@ describe('Result.all', () => {
       expect(await Result.all(members.map((member) => Promise.resolve(member)))).toEqual(err(sample));
     }
   });
+
+  it('checks the symbol keys of a record', () => {
+    const key = Symbol('key');
+
+    expect(Result.all({
+      first: ok(1),
+      [key]: err('symbol'),
+    })).toEqual(err('symbol'));
+    expect(Result.all({
+      first: ok(1),
+      [key]: ok(2),
+    })).toEqual(ok({
+      first: 1,
+      [key]: 2,
+    }));
+  });
+
+  it('gives a Defect for a hole in a sparse array', () => {
+    const sparse: UnknownResult[] = [ok(1)];
+
+    sparse[2] = ok(3);
+
+    expect(Result.all(sparse).isDefect()).toBe(true);
+  });
+
+  it('gives a Defect with a TypeError for a Set', () => {
+    const result = Result.all(aSet());
+
+    expect(result.isDefect() && result.cause).toBeInstanceOf(TypeError);
+  });
+
+  it('does not wait for the members after the first Err', async () => {
+    expect(await Result.all([
+      Promise.resolve(err('first')),
+      pendingForever(),
+    ])).toEqual(err('first'));
+  });
 });
 
 describe('Result.any', () => {
@@ -670,6 +757,113 @@ describe('Result.any', () => {
 
     expect(onUnhandledRejection).not.toHaveBeenCalled();
   });
+
+  it('does not wait for the members after the first Ok', async () => {
+    expect(await Result.any([
+      Promise.resolve(ok(1)),
+      pendingForever(),
+    ])).toEqual(ok(1));
+  });
+});
+
+describe('Result.validate', () => {
+  it('returns an Ok of the values in the same shape when every member is an Ok', () => {
+    const key = Symbol('key');
+
+    expect(Result.validate([
+      ok(1),
+      ok('two'),
+    ])).toEqual(ok([
+      1,
+      'two',
+    ]));
+    expect(Result.validate({
+      first: ok(1),
+      [key]: ok(2),
+    })).toEqual(ok({
+      first: 1,
+      [key]: 2,
+    }));
+  });
+
+  it('returns an Ok of an empty array and an empty record for empty collections', () => {
+    expect(Result.validate([])).toEqual(ok([]));
+    expect(Result.validate({})).toEqual(ok({}));
+  });
+
+  it('returns an Err of every error of an array, in member order', () => {
+    expect(Result.validate([
+      err('first'),
+      ok(1),
+      err('second'),
+    ])).toEqual(err([
+      'first',
+      'second',
+    ]));
+  });
+
+  it('returns an Err of a record with the keys of the members that failed', () => {
+    const key = Symbol('key');
+    const result = Result.validate({
+      name: ok('Ada'),
+      email: err('invalid email'),
+      [key]: err('symbol'),
+    });
+
+    expect(result).toEqual(err({
+      email: 'invalid email',
+      [key]: 'symbol',
+    }));
+    expect(result.isErr() && Object.hasOwn(result.error, 'name')).toBe(false);
+  });
+
+  it('counts None as an Err of a NoneError', () => {
+    expect(Result.validate([
+      some(1),
+      none,
+    ])).toEqual(err([new NoneError()]));
+  });
+
+  it('returns the first Defect and stops there', () => {
+    expect(Result.validate([
+      err('first'),
+      defect(failure),
+      notAResult(),
+    ])).toEqual(defect(failure));
+  });
+
+  it('returns a Defect with a TypeError for a member that is not a Result', () => {
+    const result = Result.validate([notAResult()]);
+
+    expect(result.isDefect() && result.cause).toBeInstanceOf(TypeError);
+  });
+
+  it('returns a PendingResult when a member is pending', async () => {
+    const result = Result.validate({
+      name: Promise.resolve(err('slow')),
+      email: err('fast'),
+    });
+
+    expect(result).toBeInstanceOf(PendingResult);
+    expect(await result).toEqual(err({
+      name: 'slow',
+      email: 'fast',
+    }));
+  });
+
+  it('gives a Defect when a pending member rejects', async () => {
+    expect(await Result.validate([
+      err('first'),
+      Promise.reject(failure),
+    ])).toEqual(defect(failure));
+  });
+
+  it('does not wait for the members after the first Defect', async () => {
+    expect(await Result.validate([
+      Promise.resolve(defect(failure)),
+      pendingForever(),
+    ])).toEqual(defect(failure));
+  });
 });
 
 describe('Result.partition', () => {
@@ -788,6 +982,7 @@ describe('Result.fromJSON', () => {
     expect(Result.fromJSON({
       kind: 'err',
       error: 'failed',
+      errorIsError: false,
     })).toEqual(err('failed'));
     expect(Result.fromJSON({
       kind: 'defect',
@@ -817,6 +1012,34 @@ describe('Result.fromJSON', () => {
     expect(restored.isDefect() && restored.cause).toHaveProperty('name', 'RangeError');
     expect(restored.isDefect() && restored.cause).toHaveProperty('message', 'range');
     expect(restored.isDefect() && restored.cause).toHaveProperty('stack', original.stack);
+  });
+
+  it('reads an Err without errorIsError as an Err of the error as it is', () => {
+    expect(Result.fromJSON(parseJSON('{"kind":"err","error":{"message":"text"}}'))).toEqual(err({
+      message: 'text',
+    }));
+  });
+
+  it('rebuilds an Error of an Err with the same name, message and stack', () => {
+    const original = new RangeError('range');
+    const restored = Result.fromJSON(parseJSON(JSON.stringify(err(original))));
+
+    expect(restored.isErr()).toBe(true);
+    expect(restored.isErr() && restored.error).toBeInstanceOf(Error);
+    expect(restored.isErr() && restored.error).toHaveProperty('name', 'RangeError');
+    expect(restored.isErr() && restored.error).toHaveProperty('message', 'range');
+    expect(restored.isErr() && restored.error).toHaveProperty('stack', original.stack);
+  });
+
+  it('gives back what the toJSON method of an Error returned', () => {
+    const notFound = new CodedError('missing');
+
+    expect(Result.fromJSON(parseJSON(JSON.stringify(err(notFound))))).toEqual(err({ code: 'NOT_FOUND' }));
+    expect(Result.fromJSON(parseJSON(JSON.stringify(defect(notFound))))).toEqual(defect({ code: 'NOT_FOUND' }));
+  });
+
+  it('keeps an error flagged as an Error as it is when it is not a serialized error', () => {
+    expect(Result.fromJSON(parseJSON('{"kind":"err","error":"text","errorIsError":true}'))).toEqual(err('text'));
   });
 
   it('keeps a cause flagged as an Error as it is when it is not a serialized error', () => {
@@ -857,6 +1080,10 @@ describe('Result.fromJSON', () => {
     }
 
     expect(Result.fromJSON(invalidJSON())).toEqual(defect(expect.any(TypeError)));
+  });
+
+  it('gives a Defect for a kind that is inherited', () => {
+    expect(Reflect.apply(Result.fromJSON, undefined, [Object.create({ kind: 'ok' })])).toEqual(defect(expect.any(TypeError)));
   });
 });
 
@@ -933,9 +1160,9 @@ describe('Optionals as input', () => {
     expect(onNullish).not.toHaveBeenCalled();
   });
 
-  it('fromNullable keeps a nullish value inside a Some', () => {
+  it('fromNullable keeps null inside a Some, and gives an Err for some(undefined)', () => {
     expect(Result.fromNullable(some(null), () => 'missing')).toEqual(ok(null));
-    expect(Result.fromNullable(some(undefined), () => 'missing')).toEqual(ok(undefined));
+    expect(Result.fromNullable(some(undefined), () => 'missing')).toEqual(err('missing'));
   });
 
   it('fromNullable calls onNullish for None', () => {

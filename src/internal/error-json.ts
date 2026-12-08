@@ -1,7 +1,7 @@
 import { isObjectLike } from './is-object-like.ts';
 
 /**
- * An `Error` as a plain object: what `toJSON` keeps of an `Error` that a `Defect` holds.
+ * An `Error` as a plain object: what `toJSON` keeps of an `Error` without a `toJSON` method of its own, held by an `Err` or a `Defect`.
  *
  * @note The class, the `cause` and custom properties are lost.
  */
@@ -9,6 +9,18 @@ export interface ErrorJSON {
   name: string;
   message: string;
   stack: string | undefined;
+}
+
+/**
+ * Checks whether a value is an `Error` that `JSON.stringify` would turn into `{}`: one without a `toJSON` method of its own.
+ *
+ * @param value - The error of an `Err` or the cause of a `Defect`.
+ * @returns `true` for an `Error` without a `toJSON` method, which `serializeError` has to convert.
+ * @internal
+ */
+export function needsSerializing(value: unknown): value is Error {
+  return value instanceof Error
+    && typeof Reflect.get(value, 'toJSON') !== 'function';
 }
 
 /**

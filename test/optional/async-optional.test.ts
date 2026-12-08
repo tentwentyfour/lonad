@@ -137,8 +137,8 @@ const SPECS: readonly MethodSpec[] = [
     ],
   },
   {
-    title: 'mapNullable',
-    name: 'mapNullable',
+    title: 'map giving undefined and null',
+    name: 'map',
     produces: 'optional',
     calls: 'some',
     build: (flavor) => [
@@ -146,19 +146,6 @@ const SPECS: readonly MethodSpec[] = [
         flavor.onCall();
 
         return flavor.wrap(collapse(value));
-      },
-    ],
-  },
-  {
-    title: 'mapNullable with a failing callback',
-    name: 'mapNullable',
-    produces: 'optional',
-    calls: 'some',
-    build: (flavor) => [
-      () => {
-        flavor.onCall();
-
-        return flavor.fail();
       },
     ],
   },
@@ -435,7 +422,7 @@ function collapse(value: unknown): unknown {
 }
 
 function choose(value: unknown): UnknownOptional {
-  return typeof value === 'number'
+  return typeof value === 'number' || value === undefined
     ? none
     : some([value]);
 }
@@ -471,7 +458,7 @@ function countItems(value: unknown): number {
 function chooseCount(value: unknown): UnknownOptional {
   return Array.isArray(value)
     ? some(value.length)
-    : from(null);
+    : none;
 }
 
 function noop(): void {
@@ -566,7 +553,6 @@ describe('AsyncOptional', () => {
   it('installs every chain method as a non-enumerable function of the prototype', () => {
     const names = [
       'map',
-      'mapNullable',
       'flatMap',
       'filter',
       'reject',
@@ -723,6 +709,28 @@ describe.each(SPECS)('$title on a pending value', (spec) => {
 });
 
 describe('rejection', () => {
+  it('is tagged as an AsyncOptional', () => {
+    expect(Object.prototype.toString.call(pend(some(1)))).toBe('[object AsyncOptional]');
+  });
+
+  it('catch handles the rejection', async () => {
+    const chain = some(1).map(() => Promise.reject(cause));
+
+    expect(await chain.catch((reason: unknown) => reason)).toBe(cause);
+  });
+
+  it('catch resolves to the Optional when nothing rejects', async () => {
+    expect(await pend(some(1)).catch(() => none)).toEqual(some(1));
+  });
+
+  it('finally calls its callback once the chain settles or rejects', async () => {
+    const onFinally = vi.fn<() => void>();
+
+    expect(await pend(some(1)).finally(onFinally)).toEqual(some(1));
+    await expect(some(1).map(() => Promise.reject(cause)).finally(onFinally)).rejects.toBe(cause);
+    expect(onFinally).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects the chain when a callback throws', async () => {
     const chain = pend(some(1)).map(() => {
       throw cause;
@@ -742,7 +750,6 @@ describe('rejection', () => {
     const chain = some(1)
       .map(() => Promise.reject(cause))
       .map(effect)
-      .mapNullable(effect)
       .flatMap(() => {
         effect();
 
@@ -794,12 +801,6 @@ describe('rejection', () => {
 
   it('rejects or with a TypeError when the alternative is no Optional', async () => {
     const produced = callMethod(buildPending(none), 'or', [1]);
-
-    await expect(produced).rejects.toBeInstanceOf(TypeError);
-  });
-
-  it('rejects prop for a nullish value', async () => {
-    const produced = callMethod(buildPending(some(null)), 'prop', ['count']);
 
     await expect(produced).rejects.toBeInstanceOf(TypeError);
   });
@@ -912,15 +913,22 @@ describe('zip and xor on a pending value', () => {
 });
 
 describe('prop and toAsync', () => {
+  it('prop keeps a null property of a pending Some', async () => {
+    const pending = some({ count: null }).map((value) => Promise.resolve(value)).prop('count');
+
+    expect(pending).toBeInstanceOf(PendingOptional);
+    expect(await pending).toEqual(some(null));
+  });
+
+  it('prop gives None for an undefined property of a pending Some', async () => {
+    expect(await some({ count: undefined }).map((value) => Promise.resolve(value)).prop('count')).toEqual(none);
+  });
+
   it('prop reads a property of a pending Some', async () => {
     const pending = some({ count: 3 }).map((value) => Promise.resolve(value)).prop('count');
 
     expect(pending).toBeInstanceOf(PendingOptional);
     expect(await pending).toEqual(some(3));
-  });
-
-  it('prop gives None for a nullish property of a pending Some', async () => {
-    expect(await some({ count: null }).map((value) => Promise.resolve(value)).prop('count')).toEqual(none);
   });
 
   it('prop gives None for a pending None', async () => {

@@ -25,6 +25,7 @@ import type {
   AllOk,
   ResultCollection,
   ResultPartition,
+  ValidateErr,
 } from '#lonad/result/result';
 import * as Result from '#lonad/result/result';
 
@@ -36,6 +37,7 @@ declare const thenable: PromiseLike<string>;
 declare const read: () => unknown;
 declare const asyncNumber: AsyncResult<number, 'late'>;
 declare const promisedText: Promise<SyncResult<string, 'promised'>>;
+declare function fetchHours(): Promise<number>;
 declare const numbers: readonly SyncResult<number, 'x'>[];
 declare const asyncNumbers: readonly AsyncResult<number, 'x'>[];
 declare const mixedNumbers: readonly (SyncResult<number, 'x'> | AsyncResult<number, 'y'>)[];
@@ -55,6 +57,10 @@ describe('Result.try', () => {
 
   it('with a mapper gives a Result with the mapped error', () => {
     expectTypeOf(Result.try(() => 1, () => new MalformedError())).toEqualTypeOf<SyncResult<number, MalformedError>>();
+  });
+
+  it('with a mapper returning an array gives a mutable array error', () => {
+    expectTypeOf(Result.try(() => 1, () => ['malformed'])).toEqualTypeOf<SyncResult<number, ['malformed']>>();
   });
 
   it('passes the cause to the mapper as unknown', () => {
@@ -82,6 +88,22 @@ describe('Result.try', () => {
   });
 });
 
+describe('Result.try with a function that returns a Result', () => {
+  it('flattens the Result', () => {
+    expectTypeOf(Result.try(() => coreErr('failed'))).toEqualTypeOf<SyncResult<never, 'failed'>>();
+    expectTypeOf(Result.try(() => asyncNumber)).toEqualTypeOf<AsyncResult<number, 'late'>>();
+  });
+
+  it('adds the error of onThrow', () => {
+    expectTypeOf(Result.try(() => asyncNumber, () => 'thrown')).toEqualTypeOf<AsyncResult<number, 'late' | 'thrown'>>();
+  });
+
+  it('flattens a Result returned for some values and keeps the others', () => {
+    expectTypeOf(Result.try(() => resultOrText)).toEqualTypeOf<SyncResult<number | string, 'x'>>();
+    expectTypeOf(Result.try(() => resultOrText, () => 'thrown')).toEqualTypeOf<SyncResult<number | string, 'x' | 'thrown'>>();
+  });
+});
+
 describe('Result.fromPromise', () => {
   it('without a mapper gives an AsyncResult with a never error', () => {
     expectTypeOf(Result.fromPromise(Promise.resolve(1))).toEqualTypeOf<AsyncResult<number, never>>();
@@ -97,7 +119,7 @@ describe('Result.fromPromise', () => {
   });
 
   it('passes the reason to the mapper as unknown', () => {
-    Result.fromPromise(Promise.resolve(1), (reason) => {
+    void Result.fromPromise(Promise.resolve(1), (reason) => {
       expectTypeOf(reason).toBeUnknown();
 
       return new MalformedError();
@@ -106,6 +128,11 @@ describe('Result.fromPromise', () => {
 
   it('accepts a PromiseLike', () => {
     expectTypeOf(Result.fromPromise(thenable)).toEqualTypeOf<AsyncResult<string, never>>();
+  });
+
+  it('flattens a Result the promise gives for some values and keeps the others', () => {
+    expectTypeOf(Result.fromPromise(Promise.resolve(resultOrText))).toEqualTypeOf<AsyncResult<number | string, 'x'>>();
+    expectTypeOf(Result.fromPromise(Promise.resolve(resultOrText), () => 'rejected')).toEqualTypeOf<AsyncResult<number | string, 'x' | 'rejected'>>();
   });
 
   it('awaiting it gives a Result', async () => {
@@ -120,13 +147,33 @@ describe('Result.fromPromise', () => {
     expectTypeOf(Result.fromPromise).toBeCallableWith(thenable);
 
     // @ts-expect-error a plain value is not a PromiseLike
-    Result.fromPromise(1);
+    void Result.fromPromise(1);
+  });
+});
+
+describe('Result.fromPromise with a promise of a Result', () => {
+  it('flattens the Result', () => {
+    expectTypeOf(Result.fromPromise(promisedText)).toEqualTypeOf<AsyncResult<string, 'promised'>>();
+    expectTypeOf(Result.fromPromise(asyncNumber)).toEqualTypeOf<AsyncResult<number, 'late'>>();
+  });
+
+  it('adds the error of onReject', () => {
+    expectTypeOf(Result.fromPromise(promisedText, () => 'rejected')).toEqualTypeOf<AsyncResult<string, 'promised' | 'rejected'>>();
   });
 });
 
 describe('Result.fromNullable', () => {
   it('strips the nullish part of the value', () => {
     expectTypeOf(Result.fromNullable(maybeText, () => new Error())).toEqualTypeOf<SyncResult<string, Error>>();
+  });
+
+  it('with a callback returning an array gives a mutable array error', () => {
+    expectTypeOf(Result.fromNullable(maybeText, () => ['missing'])).toEqualTypeOf<SyncResult<string, ['missing']>>();
+  });
+
+  it('rejects an error that is not a function', () => {
+    // @ts-expect-error the error has to be computed by a function
+    expectTypeOf(Result.fromNullable(maybeText, new Error())).toBeObject();
   });
 
   it('with an async callback gives a Result, since the callback only runs for a missing value', () => {
@@ -196,6 +243,20 @@ describe('Result.all', () => {
     expectTypeOf(await Result.all([asyncNumber])).toEqualTypeOf<SyncResult<[number], 'late'>>();
   });
 
+  it('keeps the types of a then written inside the collection', () => {
+    expectTypeOf(Result.all([
+      coreOk(1),
+      fetchHours().then((hours) => (hours > 0
+        ? coreOk(hours)
+        : coreErr('negative'))),
+    ])).toEqualTypeOf<AsyncResult<[number, number], 'negative'>>();
+    expectTypeOf(Result.all({
+      hours: fetchHours().then((hours) => coreOk(hours)),
+    })).toEqualTypeOf<AsyncResult<{
+      hours: number;
+    }, never>>();
+  });
+
   it('rejects a member that is not a Result', () => {
     expectTypeOf(Result.all).toBeFunction();
 
@@ -205,6 +266,10 @@ describe('Result.all', () => {
 });
 
 describe('Result.any', () => {
+  it('keeps the types of a then written inside the collection', () => {
+    expectTypeOf(Result.any([fetchHours().then((hours) => coreOk(hours))])).toEqualTypeOf<AsyncResult<number, [never]>>();
+  });
+
   it('gives a Result of the union of the values and a tuple of the errors', () => {
     expectTypeOf(Result.any([
       coreOk(1),
@@ -238,7 +303,49 @@ describe('Result.any', () => {
   });
 });
 
+describe('Result.validate', () => {
+  it('gives the values of a tuple and an array of the errors', () => {
+    expectTypeOf(Result.validate([
+      coreOk(1),
+      coreErr('x' as const),
+      asyncNumber,
+    ])).toEqualTypeOf<AsyncResult<[number, never, number], ('x' | 'late')[]>>();
+  });
+
+  it('gives the values of a record and a record of the errors of the members that can fail', () => {
+    expectTypeOf(Result.validate({
+      name: coreOk('Ada'),
+      email: coreErr('invalid' as const),
+      age: promisedText,
+    })).toEqualTypeOf<AsyncResult<{
+      name: string;
+      email: never;
+      age: string;
+    }, {
+      email?: 'invalid';
+      age?: 'promised';
+    }>>();
+  });
+
+  it('gives a never error when no member can fail', () => {
+    expectTypeOf(Result.validate([coreOk(1)])).toEqualTypeOf<SyncResult<[number], never>>();
+    expectTypeOf(Result.validate({ name: coreOk('Ada') })).toEqualTypeOf<SyncResult<{ name: string }, never>>();
+  });
+
+  it('gives an array of the errors for an array of Results', () => {
+    expectTypeOf(Result.validate(numbers)).toEqualTypeOf<SyncResult<number[], 'x'[]>>();
+  });
+
+  it('keeps the types of a then written inside the collection', () => {
+    expectTypeOf(Result.validate([fetchHours().then((hours) => coreOk(hours))])).toEqualTypeOf<AsyncResult<[number], never>>();
+  });
+});
+
 describe('Result.partition', () => {
+  it('keeps the types of a then written inside the list', () => {
+    expectTypeOf(Result.partition([fetchHours().then((hours) => coreOk(hours))])).toEqualTypeOf<Promise<ResultPartition<number, never>>>();
+  });
+
   it('gives a ResultPartition for settled members', () => {
     expectTypeOf(Result.partition([
       coreOk(1),
@@ -312,6 +419,15 @@ describe('AllOk, AllErr and ResultCollection', () => {
     expectTypeOf<AllOk<readonly [SyncResult<number, 'a'>]>>().toEqualTypeOf<[number]>();
   });
 
+  it('maps the members that can fail to their errors with ValidateErr', () => {
+    expectTypeOf<ValidateErr<[SyncResult<number, 'a'>, SyncResult<string, never>]>>().toEqualTypeOf<'a'[]>();
+    expectTypeOf<ValidateErr<{
+      first: SyncResult<number, 'a'>;
+      second: SyncResult<string, never>;
+    }>>().toEqualTypeOf<{ first?: 'a' }>();
+    expectTypeOf<ValidateErr<[SyncResult<number, never>]>>().toBeNever();
+  });
+
   it('awaits a promise of a Result', () => {
     expectTypeOf<AllOk<[Promise<SyncResult<number, 'a'>>]>>().toEqualTypeOf<[number]>();
   });
@@ -338,8 +454,9 @@ describe('Optionals as input', () => {
     expectTypeOf(Result.fromNullable(coreOk(1), () => 'missing' as const)).toEqualTypeOf<SyncResult<SyncResult<number, never>, 'missing'>>();
   });
 
-  it('PresentValue strips nullish values and unwraps Optionals', () => {
+  it('PresentValue strips undefined, keeps null and unwraps Optionals', () => {
     expectTypeOf<PresentValue<string | undefined>>().toEqualTypeOf<string>();
+    expectTypeOf<PresentValue<string | null>>().toEqualTypeOf<string | null>();
     expectTypeOf<PresentValue<SyncOptional<number>>>().toEqualTypeOf<number>();
   });
 

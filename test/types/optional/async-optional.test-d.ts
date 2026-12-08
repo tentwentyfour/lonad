@@ -24,7 +24,11 @@ declare const asyncMixed: AsyncOptional<string | number>;
 declare const loadSync: (value: number) => SyncOptional<string>;
 declare const loadAsync: (value: number) => AsyncOptional<string>;
 declare const loadPromise: (value: number) => Promise<SyncOptional<string>>;
-declare const loadNullable: (value: number) => Promise<number | null>;
+declare const loadMissing: (value: number) => Promise<number | undefined>;
+
+function returnedAsPromise(value: number): Promise<SyncOptional<string>> {
+  return loadAsync(value);
+}
 
 function isString(value: string | number): value is string {
   return typeof value === 'string';
@@ -35,12 +39,16 @@ describe('awaiting', () => {
     expectTypeOf(await asyncNumber).toEqualTypeOf<SyncOptional<number>>();
   });
 
-  it('is a PromiseLike of an Optional', () => {
-    expectTypeOf(asyncNumber).toExtend<PromiseLike<SyncOptional<number>>>();
+  it('is a Promise of an Optional', () => {
+    expectTypeOf(asyncNumber).toExtend<Promise<SyncOptional<number>>>();
+  });
+
+  it('can be returned where a Promise of an Optional is declared', () => {
+    expectTypeOf(returnedAsPromise(1)).toEqualTypeOf<Promise<SyncOptional<string>>>();
   });
 
   it('passes an Optional to then', () => {
-    expectTypeOf(asyncNumber.then((settled) => settled.unwrapOr(0))).toEqualTypeOf<PromiseLike<number>>();
+    expectTypeOf(asyncNumber.then((settled) => settled.unwrapOr(0))).toEqualTypeOf<Promise<number>>();
   });
 });
 
@@ -53,12 +61,14 @@ describe('chain methods stay async', () => {
     expectTypeOf(asyncNumber.map((value) => Promise.resolve(String(value)))).toEqualTypeOf<AsyncOptional<string>>();
   });
 
-  it('mapNullable strips null and undefined', () => {
-    expectTypeOf(asyncProfile.mapNullable((value) => value.address)).toEqualTypeOf<AsyncOptional<string>>();
+  it('map strips undefined and keeps null', () => {
+    expectTypeOf(asyncProfile.map((value) => value.address)).toEqualTypeOf<AsyncOptional<string | null>>();
+    expectTypeOf(asyncProfile.map((value) => value.nickname)).toEqualTypeOf<AsyncOptional<string>>();
   });
 
-  it('mapNullable strips null and undefined through a Promise', () => {
-    expectTypeOf(asyncProfile.mapNullable((value) => Promise.resolve(value.address))).toEqualTypeOf<AsyncOptional<string>>();
+  it('map strips undefined and keeps null through a Promise', () => {
+    expectTypeOf(asyncProfile.map((value) => Promise.resolve(value.address))).toEqualTypeOf<AsyncOptional<string | null>>();
+    expectTypeOf(asyncProfile.map((value) => Promise.resolve(value.nickname))).toEqualTypeOf<AsyncOptional<string>>();
   });
 
   it('flatMap with an Optional gives an AsyncOptional', () => {
@@ -77,7 +87,7 @@ describe('chain methods stay async', () => {
     expectTypeOf<AsyncOptional<number>['flatMap']>().toBeFunction();
 
     // @ts-expect-error the callback must return an Optional
-    asyncNumber.flatMap((value) => value);
+    void asyncNumber.flatMap((value) => value);
   });
 
   it('filter with a boolean predicate keeps the value', () => {
@@ -133,25 +143,23 @@ describe('chain methods stay async', () => {
 });
 
 describe('prop', () => {
+  it('strips undefined and keeps null', () => {
+    expectTypeOf(asyncProfile.prop('nickname')).toEqualTypeOf<AsyncOptional<string>>();
+    expectTypeOf(asyncProfile.prop('address')).toEqualTypeOf<AsyncOptional<string | null>>();
+  });
+
   it('on a required key gives an AsyncOptional of the property', () => {
     expectTypeOf(asyncProfile.prop('name')).toEqualTypeOf<AsyncOptional<string>>();
-  });
-
-  it('on an optional key gives an AsyncOptional of the non-nullable property', () => {
-    expectTypeOf(asyncProfile.prop('nickname')).toEqualTypeOf<AsyncOptional<string>>();
-  });
-
-  it('on a nullable key strips null', () => {
-    expectTypeOf(asyncProfile.prop('address')).toEqualTypeOf<AsyncOptional<string>>();
   });
 
   it('rejects an unknown key', () => {
     expectTypeOf<AsyncOptional<Profile>['prop']>().toBeFunction();
 
     // @ts-expect-error the key is not a property of Profile
-    asyncProfile.prop('missing');
+    void asyncProfile.prop('missing');
   });
 });
+
 
 describe('conversion to AsyncResult', () => {
   it('okOr gives an AsyncResult with the given error', () => {
@@ -243,13 +251,13 @@ function passed<T>(source: AsyncOptional<T>): AsyncOptional<T> {
     .filter(() => true);
 }
 
-function loaded<T>(source: AsyncOptional<T>, load: (value: T) => Promise<T | null>): AsyncOptional<T> {
-  return source.mapNullable(load);
+function loaded<T>(source: AsyncOptional<T>, load: (value: T) => Promise<T | undefined>): AsyncOptional<T> {
+  return source.map(load);
 }
 
 describe('generic code', () => {
   it('keeps a type parameter through an async chain', () => {
     expectTypeOf(passed(asyncNumber)).toEqualTypeOf<AsyncOptional<number>>();
-    expectTypeOf(loaded(asyncNumber, loadNullable)).toEqualTypeOf<AsyncOptional<number>>();
+    expectTypeOf(loaded(asyncNumber, loadMissing)).toEqualTypeOf<AsyncOptional<number>>();
   });
 });

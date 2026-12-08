@@ -17,7 +17,7 @@ If you are upgrading from 0.3, have a look at [MIGRATION.md](MIGRATION.md). Ever
 ## Features
 
 - **Typed errors** - A `Result` knows the type of its error, not only the type of its value. When you chain steps with `flatMap`, the error types of all steps are combined.
-- **Automatic async** - A chain starts out synchronous. As soon as one of the callbacks returns a promise, the rest of the chain becomes async, and you can simply `await` it.
+- **Automatic async** - A chain starts out synchronous. As soon as one of the callbacks returns a promise, the rest of the chain becomes async, and you can simply `await` it. Make sure those callbacks are `async` functions, as explained in [Use async functions for async callbacks](#use-async-functions-for-async-callbacks).
 - **One type for sync and async** - A `Result<T, E>` is either a `SyncResult` or an `AsyncResult`, so a function that takes a `Result` works with both. The same goes for `Optional<T>`.
 - **No crashes in a Result chain** - If a callback throws or rejects, you get back a `Defect` instead of an exception. A `Defect` is not an `Err`, so a bug can never be mistaken for an expected error.
 - **No `any`** - A value typed `any`, such as the return value of `JSON.parse`, becomes `unknown` once it is inside a Result or an Optional. This forces you to narrow it before you use it.
@@ -27,6 +27,7 @@ If you are upgrading from 0.3, have a look at [MIGRATION.md](MIGRATION.md). Ever
 
 - [Installation](#installation)
 - [Getting started](#getting-started)
+- [Cheat sheet](#cheat-sheet)
 - [Result](#result)
 - [Optional](#optional)
 - [Async chains](#async-chains)
@@ -109,28 +110,58 @@ const label = parseAge('-1')
   .unwrapOr('unknown age'); // 'unknown age'
 ```
 
+## Cheat sheet
+
+This section gives you an overview of what to use for which task. Every method is explained in more detail in the sections below.
+
+### Result
+
+| You want to… | Use |
+|---|---|
+| Wrap a value your own code produced | `ok(value)`, `err(error)` |
+| Start from a value that could be `null` or `undefined` | `Result.fromNullable(value, () => error)` |
+| Run code that could throw | `Result.try(run, onThrow?)` |
+| Start from a promise | `Result.fromPromise(promise, onReject?)` |
+| Transform the value, or run a step that can fail | `map(fn)` |
+| Run a step that can fail, and give it its own error | `flatMap(fn, mapError)` |
+| Turn a missing value from an Optional into an error | `flatMap(fn)` |
+| Turn a value into an error if it fails a check | `filter(predicate, onReject)`, `reject(predicate, onReject)` |
+| Run a side effect, such as logging or saving | `tap(fn)`, `tapErr(fn)`, `tapDefect(fn)` |
+| Replace the error | `mapErr(fn)` |
+| Turn an error back into a value | `recover(fn)`, or `recoverIf(predicate, fn)` for some errors only |
+| Try something else after an error | `orElse(fn)` |
+| Handle a bug (a `Defect`) | `recoverDefect(fn)`, `catchDefect(fn)` |
+| Combine several Results | `Result.all`, `Result.any`, `Result.validate`, `Result.partition` |
+| Read the value | `isOk()` and then `value`, `match({ ok, err, defect })`, `unwrapOr(fallback)` |
+
+### Optional
+
+| You want to… | Use |
+|---|---|
+| Start from a value that could be `undefined` | `from(value)` |
+| Wrap a value you know is there | `some(value)` |
+| Read a nested property | `prop(key)` |
+| Transform the value, or run a step that can come back empty | `map(fn)` |
+| Run a step that returns a Result | `flatMap(fn)` |
+| Use a fallback Optional | `or(other)`, `orElse(fn)` |
+| Turn a missing value into an error | `okOr(error)`, `okOrElse(fn)` |
+| Read the value | `isSome()` and then `value`, `match({ some, none })`, `unwrapOr(fallback)` |
+
+### Choosing between similar methods
+
+- `map` and `flatMap` both flatten a Result returned by your callback, so `map(save)` does not give you a Result inside a Result. On an Optional, both flatten a returned Optional in the same way.
+- Use `flatMap` when your callback returns the other kind. On a Result, it turns a `None` into an `Err` of a `NoneError`, while `map` would keep the Optional as the value. On an Optional, it turns an `Err` into `None`.
+- Use the error function of `flatMap` to give a single step its own error. It only replaces the error of that one step.
+- Use `tap` rather than `map` for a side effect. It keeps the value, but if your side effect returns an `Err`, the chain continues with that `Err`.
+- Use `recover` to turn an error into a value, and `orElse` to try another operation that can fail as well.
+- `recover`, `recoverIf` and `orElse` never handle a `Defect`. A `Defect` is a bug, so you handle it on purpose with `recoverDefect` or `catchDefect`.
+- In an async chain, `await` the end of the chain. You get back a `SyncResult` or a `SyncOptional`, which you can read right away.
+
 ## Result
 
 Lonad has three Result types. A `SyncResult<T, E>` is a Result you can read right away. An `AsyncResult<T, E>` is a Result that is still being computed, so you have to `await` it first. A `Result<T, E>` can be either one of them.
 
-Use `Result<T, E>` for a function that does not care whether it gets a sync or an async Result. Every method gives you back the same kind it was called on, so at runtime the function below returns a `SyncResult` for a `SyncResult`, and an `AsyncResult` for an `AsyncResult`. Its return type stays `Result<string, E>` though, so its callers have to `await` it, even when they passed a `SyncResult`:
-
-```ts
-import { ok, type Result } from 'lonad';
-
-declare function fetchUser(id: string): Promise<{ name: string }>;
-
-function nameOf<E>(user: Result<{ name: string }, E>): Result<string, E> {
-  return user.map((found) => found.name);
-}
-
-nameOf(ok({ name: 'Ada' })); // works with a SyncResult
-nameOf(ok('42').map(fetchUser)); // and with an AsyncResult
-```
-
-Inside such a function, you can use every method that returns a Result again. To check the variant or read the value, you have to `await` the Result first: `(await user).isOk()` works, since `await` gives you a `SyncResult` in both cases.
-
-If your own function is synchronous, it should return a `SyncResult`. This way its callers can read the value without `await`.
+If your own function is synchronous, it should return a `SyncResult`. This way its callers can read the value without `await`. If you want to write a function that accepts both, have a look at [Functions that work with both](#functions-that-work-with-both).
 
 A `SyncResult<T, E>` is always one of these three:
 
@@ -142,9 +173,13 @@ A `SyncResult<T, E>` is always one of these three:
 
 You can import `ok` and `err` directly, or use them as `Result.ok` and `Result.err`.
 
-You no longer need `as const` for your errors. Lonad keeps the literal type of an error, so `err('not found')` will be typed as `SyncResult<never, 'not found'>`. The same goes for errors returned from a callback, for example `mapErr(() => 'not found')`.
+You don't need `as const` for your errors. Lonad keeps the literal type of an error, so `err('not found')` will be typed as `SyncResult<never, 'not found'>`. The same goes for errors returned from a callback, for example `mapErr(() => 'not found')`. Values on the other hand are widened as usual, so `ok('a')` is a `SyncResult<string, never>`.
 
-If the error is an object, it will be made readonly, and its literals are kept as well: `err({ code: 'NOT_FOUND' })` is typed as `SyncResult<never, { readonly code: 'NOT_FOUND' }>`. An array keeps its literals too, but it is not made readonly, so `mapErr((error) => [error])` can be passed on to a function that takes a `string[]`. An array inside an object is made readonly with the object, though: `{ fields: ['name'] }` becomes `{ readonly fields: readonly ['name'] }`, so you should declare such fields as `readonly string[]` in your error types. Values on the other hand are widened as usual, so `ok('a')` is a `SyncResult<string, never>`.
+Errors that are objects or arrays keep their literals as well:
+
+- An object is made readonly. `err({ code: 'NOT_FOUND' })` is typed as `SyncResult<never, { readonly code: 'NOT_FOUND' }>`.
+- An array is not made readonly. This way `mapErr((error) => [error])` can be passed on to a function that takes a `string[]`.
+- An array inside an object is made readonly together with the object. `{ fields: ['name'] }` becomes `{ readonly fields: readonly ['name'] }`, so you should declare such fields as `readonly string[]` in your error types.
 
 ```ts
 import { err, ok, Result } from 'lonad';
@@ -278,7 +313,9 @@ const labelled = ok('21')
   .map((value) => value * 2); // SyncResult<number, 'not a number' | 'negative'>
 ```
 
-A Result never holds another Result, just like a promise never holds another promise. If a callback of `map`, `recover`, `recoverIf`, `recoverDefect` or `Result.try` returns a Result, that Result takes the place of the one you called the method on, and its error type is added. The same goes for a promise that `Result.fromPromise` receives. This also means you no longer lose a failure in `tap`: if your side effect returns an `Err`, the chain continues with that `Err`.
+A Result never holds another Result, just like a promise never holds another promise. If a callback of `map`, `recover`, `recoverIf`, `recoverDefect` or `Result.try` returns a Result, that Result takes the place of the one you called the method on, and its error type is added. The same goes for a promise that `Result.fromPromise` receives.
+
+This also applies to `tap`. If your side effect returns an `Err`, the chain continues with that `Err`, so a failed save is never lost.
 
 ```ts
 import { err, ok, type SyncResult } from 'lonad';
@@ -424,11 +461,11 @@ You can import `some`, `none` and `from` directly, or use them as `Optional.some
 
 A `Some` never holds `undefined`. Wherever a value enters an Optional, whether through `some`, `from`, `Optional.when`, the return value of a `map` callback or a property read by `prop`, `undefined` gives you `None`. This matches how TypeScript itself marks a missing value: an optional property, `Map.get` and `Array.find` all give you `undefined`.
 
-`null`, on the other hand, is a value like any other, so `some(1).map(() => null)` gives you `Some(null)`. This lets you tell apart a field that was never set from one that was cleared on purpose. If `null` means missing in your data, for example in a JSON response, turn it into `undefined` first: `from(response.deletedAt ?? undefined)`.
+`null`, on the other hand, is a value like any other, so `some(1).map(() => null)` gives you `Some(null)`. This lets you tell apart a field that was never set from one that was cleared on purpose. If `null` means missing in your data, for example in a JSON response, turn it into `undefined` first, as in `from(response.deletedAt ?? undefined)`.
 
 A callback that returns nothing gives you `None` as well, so use `tap` rather than `map` for a side effect.
 
-Results are not treated as missing values either: `from(err('x'))` is a `Some` holding the `Err`.
+Results are not treated as missing values either, so `from(err('x'))` is a `Some` holding the `Err`.
 
 ### Methods
 
@@ -449,7 +486,7 @@ Results are not treated as missing values either: `from(err('x'))` is a `Some` h
 | `isSomeAnd(predicate)` | Returns `true` if the Optional is a `Some` and `predicate` returns `true`. Just like `isSome()`, it narrows a `SyncOptional`, so you can read `value` afterwards. |
 | `unwrap(message?)` | Returns the value. For `None` it throws an `UnwrapError`. |
 | `unwrapOr(fallback)`, `unwrapOrElse(fn)` | Return the value, or the fallback for `None`. |
-| `toNullable()`, `toUndefined()` | Return the value, or `null` / `undefined` for `None`. Since `null` is a value, `some(null).toNullable()` also gives you `null`: use `toUndefined()` or `match` if you need to tell it apart from `None`. |
+| `toNullable()`, `toUndefined()` | Return the value, or `null` / `undefined` for `None`. Since `null` is a value, `some(null).toNullable()` also gives you `null`. Use `toUndefined()` or `match` if you need to tell it apart from `None`. |
 | `match({ some, none })` | Calls the handler of the variant and returns its result. Both handlers are required. |
 
 ```ts
@@ -493,19 +530,98 @@ const settled = await name; // SyncResult<string, never>
 const text = await name.unwrapOr('anonymous'); // string
 ```
 
-A few things to keep in mind:
+### Use async functions for async callbacks
 
-- If you `await` an `AsyncResult`, you get a `SyncResult`, and if you `await` an `AsyncOptional`, you get a `SyncOptional`. Methods that return a plain value (`unwrap`, `match`, `isOkAnd`, …) return a promise of that value instead.
-- On a `Result` or an `Optional` that can be either one, those methods give you the value or a promise of it. If you `await` it, it works in both cases.
-- If a callback only sometimes returns a promise, the chain can be either one as well, and you get back a `Result` or an `Optional`.
-- The type guards (`isOk`, `isSome`, …) are not available on the async types, since a value that is still pending cannot be narrowed. You have to `await` it first.
-- `toJSON` and iteration are not available on the async types either.
-- An `AsyncResult` and an `AsyncOptional` are real promises, with `then`, `catch` and `finally`. You can return one from a function that is declared to return a `Promise<SyncResult<T, E>>`, and your linter will warn you if you forget to `await` one.
-- An `AsyncResult` will never reject. An `AsyncOptional` rejects if one of its callbacks threw or rejected.
-- `toAsync()` turns a sync value into an async one.
-- Lonad can only tell that a callback is async if it is an `async` function. When a plain function that returns a promise is skipped, like `map(fetchUser)` on an `Err`, the chain stays sync even though its type is async. Methods like `unwrapOr` then return the value itself instead of a promise. So always `await` the end of such a chain, rather than calling `then` on it.
-- You can also `await` a value that is already sync: `await ok(1)` gives you an equal `Ok`. This means a function can return either one, and its callers can always `await` the result.
-- Since `await` gives you an equal value and not the same one, you should check for `None` with `isNone()` rather than with `=== none`.
+We strongly recommend that every callback that returns a promise is an `async` function. Lonad relies on it to keep the runtime in line with the types.
+
+The reason is that lonad does not call every callback. On an `Err`, `map` skips its callback, and on `None`, the Optional methods do the same. Lonad cannot know what a skipped callback would have returned. It can only tell whether the function is `async`, since it can check that without calling it. For an `async` function, you get an `AsyncResult` back, just like the types say. For a regular function that happens to return a promise, lonad cannot tell the difference, so you get the same sync `Err` back, while the type still says `AsyncResult`.
+
+Awaiting the chain works in both cases. The problems start when you use the promise of a method like `unwrap` or `unwrapOr` without awaiting it:
+
+```ts
+import { err } from 'lonad';
+
+function fetchScore(id: number): Promise<number> {
+  return Promise.resolve(id * 2);
+}
+
+const result = err('not found').map(fetchScore); // AsyncResult<number, 'not found'>
+
+await result; // works: SyncResult<number, 'not found'>
+result.unwrapOr(0); // typed as Promise<number>, but you get the number 0
+result.unwrap().catch(handle); // typed as a rejected promise, but unwrap throws right away
+```
+
+Once `fetchScore` is an `async` function, both lines behave exactly as their types say:
+
+```ts
+async function fetchScore(id: number): Promise<number> {
+  return id * 2;
+}
+
+err('not found').map(fetchScore).unwrapOr(0); // Promise<number> that resolves to 0
+```
+
+The easiest way to never miss one is to let your linter check it for you. The `promise-function-async` rule reports every function that returns a promise without being `async`. It needs type information, so in [oxlint](https://oxc.rs/docs/guide/usage/linter/type-aware.html) you have to run it with `--type-aware`:
+
+```json
+{
+  "rules": {
+    "typescript/promise-function-async": "error"
+  }
+}
+```
+
+With [typescript-eslint](https://typescript-eslint.io/rules/promise-function-async/), the rule is called `@typescript-eslint/promise-function-async`.
+
+The linter only checks the functions you write yourself. Functions from other libraries or from the platform, such as `fetch`, are often regular functions that return a promise. If you pass one of them to lonad by name, wrap it in an `async` arrow function:
+
+```ts
+ok(url).map(async (target) => fetch(target)); // instead of ok(url).map(fetch)
+```
+
+### Reading an async value
+
+If you `await` an `AsyncResult`, you get a `SyncResult`, and if you `await` an `AsyncOptional`, you get a `SyncOptional`. From there on, you can use everything a sync value offers.
+
+The methods that return a plain value (`unwrap`, `match`, `isOkAnd`, …) are available on the async types as well. They return a promise of that value instead.
+
+The type guards (`isOk`, `isSome`, …) are not available on the async types, since a value that is still pending cannot be narrowed. You have to `await` it first. The same goes for `toJSON` and iteration.
+
+### Functions that work with both
+
+Use `Result<T, E>` for a function that does not care whether it gets a sync or an async Result. Every method gives you back the same kind it was called on, so at runtime the function below returns a `SyncResult` for a `SyncResult`, and an `AsyncResult` for an `AsyncResult`. Its return type stays `Result<string, E>` though, so its callers have to `await` it, even when they passed a `SyncResult`:
+
+```ts
+import { ok, type Result } from 'lonad';
+
+declare function fetchUser(id: string): Promise<{ name: string }>;
+
+function nameOf<E>(user: Result<{ name: string }, E>): Result<string, E> {
+  return user.map((found) => found.name);
+}
+
+nameOf(ok({ name: 'Ada' })); // works with a SyncResult
+nameOf(ok('42').map(fetchUser)); // and with an AsyncResult
+```
+
+Inside such a function, you can use every method that returns a Result again. To check the variant or read the value, you have to `await` the Result first. `(await user).isOk()` works, since `await` gives you a `SyncResult` in both cases. The same applies to `Optional<T>`.
+
+On a `Result` or an `Optional` that can be either one, the methods that return a plain value give you the value or a promise of it. If you `await` it, it works in both cases.
+
+If a callback only sometimes returns a promise, the chain can be either one as well, and you get back a `Result` or an `Optional`.
+
+You can also `await` a value that is already sync. `await ok(1)` gives you an equal `Ok`, so a function can return either one, and its callers can always `await` the result. Since `await` gives you an equal value and not the same one, you should check for `None` with `isNone()` rather than with `=== none`.
+
+### Promises and rejections
+
+An `AsyncResult` and an `AsyncOptional` behave like promises, with `then`, `catch` and `finally`. They are not instances of `Promise` though, so `instanceof Promise` gives you `false`. You can return one from a function that is declared to return a `Promise<SyncResult<T, E>>`, and your linter will warn you if you forget to `await` one.
+
+An `AsyncResult` will never reject. An `AsyncOptional` on the other hand rejects if one of its callbacks threw or rejected.
+
+To turn a sync value into an async one, use `toAsync()`.
+
+Lonad can only tell that a callback is async if it is an `async` function. When a plain function that returns a promise is skipped, like `map(fetchUser)` on an `Err`, the chain stays sync even though its type is async. Methods like `unwrapOr` then return the value itself instead of a promise. So you should always `await` the end of such a chain, rather than calling `then` on it.
 
 ## Result and Optional together
 

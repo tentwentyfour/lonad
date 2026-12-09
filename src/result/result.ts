@@ -38,19 +38,14 @@ import {
   err,
   type ErrOf,
   expectResult,
-  type FlatErr,
-  type FlatOk,
   isResult as isSettledResult,
   type LiftResult,
   type ModeResult,
   ok,
   type OkOf,
-  okOrResult,
   type ResultJSON,
   type Result,
   type ResultLike,
-  type ResultOnly,
-  type ReturnedResult,
   settlePending,
   type SyncResult,
   type UnknownResult,
@@ -113,23 +108,18 @@ export {
 /**
  * Runs a function and captures its outcome as a Result. A promise makes the Result async.
  *
- * @param run - The function to run. A returned Result is flattened, an Optional is kept as the value.
- * @param onThrow - Optional: turns a throw or a rejection into a typed error. Without it, a throw or a rejection becomes a `Defect`. A `Defect` that `run` returns is kept.
- * @returns An `Ok` of what the function returned, the Result it returned, or an `Err` or `Defect` of what it threw.
+ * @param run - The function to run. Whatever it returns becomes the value, a Result or an Optional included.
+ * @param onThrow - Optional: turns a throw or a rejection into a typed error. Without it, a throw or a rejection becomes a `Defect`.
+ * @returns An `Ok` of what the function returned, or an `Err` or `Defect` of what it threw.
  * @example
  * Result.try(() => JSON.parse(text)); // SyncResult<unknown, never>, a throw becomes a Defect
  * Result.try(() => JSON.parse(text), (cause) => new MalformedJson(cause)); // SyncResult<unknown, MalformedJson>
  * Result.try(() => readFile(path)); // AsyncResult<Buffer, never>
  */
 function tryResult<U>(run: () => U & AnyOnly<Awaited<U>>): LiftResult<U, AnyToUnknown<Awaited<U>>, never>;
-function tryResult<R extends ReturnedResult>(run: () => R): LiftResult<R, OkOf<R>, ErrOf<R>>;
-function tryResult<U>(run: () => U & ResultOnly<Awaited<U>>): LiftResult<U, FlatOk<Awaited<U>>, FlatErr<Awaited<U>>>;
 function tryResult<U>(run: () => U & AsyncOnly<U>): LiftResult<U, Awaited<U>, never>;
 function tryResult<U>(run: () => U): SyncResult<U, never>;
 function tryResult<U, const F extends ErrorLiteral>(run: () => U & AnyOnly<Awaited<U>>, onThrow: (cause: unknown) => F): LiftResult<U | F, AnyToUnknown<Awaited<U>>, AnyToUnknown<Awaited<F>>>;
-function tryResult<R extends ReturnedResult, const F extends ErrorLiteral>(run: () => R, onThrow: (cause: unknown) => F & AsyncOnly<F>): LiftResult<R | F, OkOf<R>, ErrOf<R> | Awaited<F>>;
-function tryResult<R extends ReturnedResult, const F extends ErrorLiteral>(run: () => R, onThrow: (cause: unknown) => F): LiftResult<R, OkOf<R>, ErrOf<R> | AnyToUnknown<F>>;
-function tryResult<U, const F extends ErrorLiteral>(run: () => U & ResultOnly<Awaited<U>>, onThrow: (cause: unknown) => F): LiftResult<U | F, FlatOk<Awaited<U>>, FlatErr<Awaited<U>> | AnyToUnknown<Awaited<F>>>;
 function tryResult<U, const F extends ErrorLiteral>(run: () => U, onThrow: (cause: unknown) => F & AnyOnly<Awaited<F>>): LiftResult<U | F, AnyToUnknown<Awaited<U>>, AnyToUnknown<Awaited<F>>>;
 function tryResult<U, const F extends ErrorLiteral>(run: () => U, onThrow: (cause: unknown) => F & AsyncOnly<F>): LiftResult<U | F, Awaited<U>, Awaited<F>>;
 function tryResult<U, const F extends ErrorLiteral>(run: () => U & AsyncOnly<U>, onThrow: (cause: unknown) => F): LiftResult<U, Awaited<U>, F>;
@@ -141,20 +131,16 @@ function tryResult(run: () => unknown, onThrow?: (cause: unknown) => unknown): u
 /**
  * Captures the outcome of a promise as an AsyncResult, which never rejects.
  *
- * @param promise - The promise, or any promise-like. A Result it resolves to is flattened.
- * @param onReject - Optional: turns the rejection reason into a typed error. Without it, a rejection becomes a `Defect`. A `Defect` the promise resolves to is kept.
- * @returns An AsyncResult of an `Ok` of the resolved value, of the Result it resolved to, or of an `Err` or `Defect` of the rejection reason.
+ * @param promise - The promise, or any promise-like. Whatever it resolves to becomes the value, a Result included: use `flatMap` to chain a promise of a Result.
+ * @param onReject - Optional: turns the rejection reason into a typed error. Without it, a rejection becomes a `Defect`.
+ * @returns An AsyncResult of an `Ok` of the resolved value, or of an `Err` or `Defect` of the rejection reason.
  * @example
  * Result.fromPromise(fetch(url)); // AsyncResult<Response, never>, a rejection becomes a Defect
  * Result.fromPromise(fetch(url), (cause) => new NetworkError(cause)); // AsyncResult<Response, NetworkError>
  */
 export function fromPromise<T>(promise: PromiseLike<T> & AnyOnly<T>): AsyncResult<AnyToUnknown<T>, never>;
-export function fromPromise<R extends Result<unknown>>(promise: PromiseLike<R>): AsyncResult<OkOf<R>, ErrOf<R>>;
-export function fromPromise<T>(promise: PromiseLike<T> & ResultOnly<T>): AsyncResult<FlatOk<T>, FlatErr<T>>;
 export function fromPromise<T>(promise: PromiseLike<T>): AsyncResult<T, never>;
 export function fromPromise<T, const F extends ErrorLiteral>(promise: PromiseLike<T> & AnyOnly<T>, onReject: (cause: unknown) => F): AsyncResult<AnyToUnknown<T>, AnyToUnknown<Awaited<F>>>;
-export function fromPromise<R extends Result<unknown>, const F extends ErrorLiteral>(promise: PromiseLike<R>, onReject: (cause: unknown) => F): AsyncResult<OkOf<R>, ErrOf<R> | AnyToUnknown<Awaited<F>>>;
-export function fromPromise<T, const F extends ErrorLiteral>(promise: PromiseLike<T> & ResultOnly<T>, onReject: (cause: unknown) => F): AsyncResult<FlatOk<T>, FlatErr<T> | AnyToUnknown<Awaited<F>>>;
 export function fromPromise<T, const F extends ErrorLiteral>(promise: PromiseLike<T>, onReject: (cause: unknown) => F & AnyOnly<Awaited<F>>): AsyncResult<T, AnyToUnknown<Awaited<F>>>;
 export function fromPromise<T, const F extends ErrorLiteral>(promise: PromiseLike<T>, onReject: (cause: unknown) => F & AsyncOnly<F>): AsyncResult<T, Awaited<F>>;
 export function fromPromise<T, const F extends ErrorLiteral>(promise: PromiseLike<T>, onReject: (cause: unknown) => F): AsyncResult<T, F>;
@@ -405,11 +391,9 @@ function settleMembers(results: ResultCollection): readonly (UnknownResult | Asy
 function capture(run: () => unknown, onThrow: ((cause: unknown) => unknown) | undefined): Result<unknown> {
   const settled = attempt(run, ok);
 
-  const caught = onThrow === undefined
+  return onThrow === undefined
     ? settled
     : settled.catchDefect(onThrow);
-
-  return caught.flatMap(okOrResult);
 }
 
 /**

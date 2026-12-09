@@ -79,8 +79,8 @@ describe('fromResult', () => {
     expect(fromResult(ok(null))).toEqual(some(null));
   });
 
-  it('returns None for an Ok of undefined', () => {
-    expect(fromResult(ok(undefined))).toBe(none);
+  it('returns a Some of undefined for an Ok of undefined', () => {
+    expect(fromResult(ok(undefined))).toEqual(some(undefined));
   });
 
   it('returns None for an Err', () => {
@@ -217,8 +217,8 @@ describe('all', () => {
     expect(all([some(null)])).toEqual(some([null]));
   });
 
-  it('returns None for a Some of undefined', () => {
-    expect(all([some(undefined)])).toBe(none);
+  it('keeps the value of a Some of undefined', () => {
+    expect(all([some(undefined)])).toEqual(some([undefined]));
   });
 
   it('throws a TypeError for a non-Optional member', () => {
@@ -281,11 +281,11 @@ describe('first', () => {
     ])).toEqual(some(null));
   });
 
-  it('skips a Some of undefined', () => {
+  it('returns a Some of undefined like any other Some', () => {
     expect(first([
       some(undefined),
       some(1),
-    ])).toEqual(some(1));
+    ])).toEqual(some(undefined));
   });
 
   it('throws a TypeError for a non-Optional member', () => {
@@ -329,11 +329,14 @@ describe('values', () => {
     ])).toEqual([null]);
   });
 
-  it('skips a Some of undefined', () => {
+  it('keeps the value of a Some of undefined', () => {
     expect(values([
       some(undefined),
       some(1),
-    ])).toEqual([1]);
+    ])).toEqual([
+      undefined,
+      1,
+    ]);
   });
 
   it('returns an empty array for an empty array', () => {
@@ -366,10 +369,10 @@ describe('fromJSON', () => {
     })).toBe(none);
   });
 
-  it('reads a missing value as None', () => {
+  it('reads a missing value as a Some of undefined', () => {
     expect(callStatic('fromJSON', {
       kind: 'some',
-    })).toBe(none);
+    })).toEqual(some(undefined));
   });
 
   it('reads a null value as a Some of null', () => {
@@ -410,8 +413,12 @@ describe('fromJSON', () => {
     expect(() => callStatic('fromJSON', Object.create({ kind: 'none' }))).toThrow(TypeError);
   });
 
-  it('reads a Some whose value JSON drops as None', () => {
-    expect(fromJSON(JSON.parse(JSON.stringify(some(() => 1))))).toBe(none);
+  it('reads a Some whose value JSON drops as a Some of undefined', () => {
+    expect(fromJSON(JSON.parse(JSON.stringify(some(() => 1))))).toEqual(some(undefined));
+  });
+
+  it('round-trips a Some of undefined', () => {
+    expect(fromJSON(JSON.parse(JSON.stringify(some(undefined))))).toEqual(some(undefined));
   });
 });
 
@@ -500,6 +507,53 @@ describe('isOptional', () => {
 
     for (const value of rejected) {
       expect(Optional.isOptional(value)).toBe(false);
+    }
+  });
+});
+
+describe('laws for fromResult', () => {
+  const samples = [
+    1,
+    'text',
+    null,
+    undefined,
+    [undefined],
+  ];
+  const transforms: readonly ((value: unknown) => unknown)[] = [
+    (value) => [value],
+    (value) => some(value),
+    () => none,
+    (value) => ok(value),
+    () => undefined,
+  ];
+
+  it('commutes fromResult with map', () => {
+    for (const sample of samples) {
+      for (const result of [
+        ok(sample),
+        err(sample),
+      ]) {
+        for (const transform of transforms) {
+          expect(fromResult(result.map(transform))).toEqual(fromResult(result).map(transform));
+        }
+      }
+    }
+  });
+
+  it('round-trips an Optional through okOr and fromResult', () => {
+    for (const sample of samples) {
+      for (const optional of [
+        some(sample),
+        none,
+      ]) {
+        expect(fromResult(optional.okOr('missing'))).toEqual(optional);
+      }
+    }
+  });
+
+  it('round-trips an Ok through fromResult and okOr', () => {
+    for (const sample of samples) {
+      expect(fromResult(ok(sample)).okOr('missing')).toEqual(ok(sample));
     }
   });
 });

@@ -48,8 +48,6 @@ export type { Result };
 
 export type UnknownResult = SyncResult<unknown>;
 
-export type ReturnedResult = UnknownResult | PromiseLike<Result<unknown>>;
-
 /**
  * What the methods and statics that take another Result accept: a Result, an Optional, or a promise of either.
  *
@@ -171,31 +169,22 @@ type ExtractNone<R> = R extends {
   : never;
 
 /**
- * `unknown` when `T` holds a Result, else `never`: the parameter of an overload that only matches a callback returning a Result for some of its values.
+ * `unknown` when `T` holds a Result, else `never`: the parameter of the `tap` overload that matches a callback returning a Result for some of its values.
+ *
+ * @internal
  */
 export type ResultOnly<T> = [Extract<T, UnknownResult>] extends [never]
   ? never
   : unknown;
 
 /**
- * The value a flattened `T` gives: the value of each Result in `T`, and every other member as it is.
+ * The type returned by `tap` when its callback returns a Result. It has no methods, so any use of it is a type error.
  *
- * @example
- * type Value = FlatOk<User | SyncResult<never, 'inactive'>>; // User
+ * @note `tap` ignores what its callback returns, which would drop a failed `Err` without a trace. Use `flatTap` for a step that returns a Result.
  */
-export type FlatOk<T> = T extends UnknownResult
-  ? ExtractOk<T>
-  : T;
-
-/**
- * The error a flattened `T` gives: the error of each Result in `T`.
- *
- * @example
- * type Error = FlatErr<User | SyncResult<never, 'inactive'>>; // 'inactive'
- */
-export type FlatErr<T> = T extends UnknownResult
-  ? ExtractErr<T>
-  : never;
+export interface ResultInTap {
+  readonly 'tap ignores a returned Result: use flatTap': never;
+}
 
 type Settle = (produced: unknown) => UnknownResult | AsyncResult<unknown>;
 
@@ -256,16 +245,13 @@ export abstract class ResultCore<T, E> {
   /**
    * Transforms the value of an `Ok`. An `Err` or a `Defect` is returned as it is.
    *
-   * @param transform - Called with the value of an `Ok`. A promise makes the chain async. A returned Result is flattened, an Optional is kept as the value.
-   * @returns An `Ok` of the transformed value, or the Result the callback returned; a `Defect` when the callback throws or its promise rejects.
+   * @param transform - Called with the value of an `Ok`. A promise makes the chain async. Whatever it returns becomes the value, a Result or an Optional included: use `flatMap` to chain a Result.
+   * @returns An `Ok` of the transformed value; a `Defect` when the callback throws or its promise rejects.
    * @example
    * ok(2).map((value) => value * 2); // SyncResult<number, never>
    * ok(2).map(async (value) => value * 2); // AsyncResult<number, never>
-   * ok(user).map(save); // AsyncResult<User, NotSaved>, not an Ok holding a Result
    */
   map<This, U>(this: This, transform: (value: OkOf<This>) => U & AnyOnly<Awaited<U>>): LiftResult<U, AnyToUnknown<Awaited<U>>, ErrOf<This>, This>;
-  map<This, R extends ReturnedResult>(this: This, transform: (value: OkOf<This>) => R): LiftResult<R, OkOf<R>, ErrOf<This> | ErrOf<R>, This>;
-  map<This, U>(this: This, transform: (value: OkOf<This>) => U & ResultOnly<Awaited<U>>): LiftResult<U, FlatOk<Awaited<U>>, ErrOf<This> | FlatErr<Awaited<U>>, This>;
   map<This, U>(this: This, transform: (value: OkOf<This>) => U & AsyncOnly<U>): LiftResult<U, Awaited<U>, ErrOf<This>, This>;
   map<This, U>(this: This, transform: (value: OkOf<This>) => U): ModeResult<U, ErrOf<This>, This>;
   map(transform: (value: unknown) => unknown): unknown {
@@ -275,7 +261,7 @@ export abstract class ResultCore<T, E> {
 
     const { value } = this;
 
-    return attempt(() => transform(value), okOrResult);
+    return attempt(() => transform(value), ok);
   }
 
   /**
@@ -327,6 +313,26 @@ export abstract class ResultCore<T, E> {
     return mapError === undefined
       ? produced
       : produced.mapErr(mapError);
+  }
+
+  /**
+   * Continues with the Result that an `Ok` holds. The error types of both Results accumulate. The same as `flatMap((value) => value)`.
+   *
+   * @returns The Result the `Ok` holds, or the same `Err` or `Defect`; a `Defect` when the held promise rejects.
+   * @note Only a Result whose value is a Result, an Optional or a promise of one can be flattened: a `Some` becomes an `Ok`, `None` an `Err` of a `NoneError`.
+   * @example
+   * Result.fromPromise(loadUser(id)).flatten(); // AsyncResult<User, NotFound>, for a Promise<SyncResult<User, NotFound>>
+   * ok(err('failed')).flatten(); // SyncResult<never, 'failed'>
+   */
+  flatten<This extends Result<ResultLike>>(this: This): LiftResult<OkOf<This>, OkOf<OkOf<This>>, ErrOf<This> | ErrOf<OkOf<This>>, This>;
+  flatten(): unknown {
+    if (!this.isOk()) {
+      return this;
+    }
+
+    const { value } = this;
+
+    return attempt(() => value, expectResult);
   }
 
   /**
@@ -386,16 +392,15 @@ export abstract class ResultCore<T, E> {
   }
 
   /**
-   * Runs a side effect with the value of an `Ok`, and returns the Result unchanged, unless the effect fails.
+   * Runs a side effect with the value of an `Ok`, and returns the Result unchanged.
    *
-   * @param effect - Called with the value of an `Ok`. A promise makes the chain async, and is awaited before the chain continues. When it returns a Result, an `Err` or a `Defect` replaces the Result, and an `Ok` keeps it.
-   * @returns The same Result; the `Err` or `Defect` the effect returned; a `Defect` when the callback throws or its promise rejects.
+   * @param effect - Called with the value of an `Ok`. A promise makes the chain async, and is awaited before the chain continues. What it returns is ignored. A callback that returns a Result is a type error: use `flatTap` for a step that can fail.
+   * @returns The same Result; a `Defect` when the callback throws or its promise rejects.
    * @example
-   * ok(user).tap(save); // AsyncResult<User, NotSaved>: a failed save is not lost
+   * ok(user).tap((found) => console.log(found.name)); // SyncResult<User, never>
    */
   tap<This, U>(this: This, effect: (value: OkOf<This>) => U & AnyOnly<U>): ModeResult<OkOf<This>, ErrOf<This>, This>;
-  tap<This, R extends ReturnedResult>(this: This, effect: (value: OkOf<This>) => R): LiftResult<R, OkOf<This>, ErrOf<This> | ErrOf<R>, This>;
-  tap<This, U>(this: This, effect: (value: OkOf<This>) => U & ResultOnly<Awaited<U>>): LiftResult<U, OkOf<This>, ErrOf<This> | FlatErr<Awaited<U>>, This>;
+  tap<This, U>(this: This, effect: (value: OkOf<This>) => U & ResultOnly<Awaited<U>>): ResultInTap;
   tap<This, U>(this: This, effect: (value: OkOf<This>) => U & AsyncOnly<U>): LiftResult<U, OkOf<This>, ErrOf<This>, This>;
   tap<This>(this: This, effect: (value: OkOf<This>) => unknown): ModeResult<OkOf<This>, ErrOf<This>, This>;
   tap(effect: (value: unknown) => unknown): unknown {
@@ -405,9 +410,29 @@ export abstract class ResultCore<T, E> {
 
     const { value } = this;
 
-    return attempt(() => effect(value), (produced) => isResult(produced) && !produced.isOk()
-      ? produced
-      : ok(value));
+    return attempt(() => effect(value), () => ok(value));
+  }
+
+  /**
+   * Runs a step that returns a Result with the value of an `Ok`, and keeps the value. The error types of both Results accumulate.
+   *
+   * @param effect - Called with the value of an `Ok`. Returns a `Result`, an `AsyncResult`, a promise of a `Result`, or an Optional: a `Some` keeps the value, `None` gives an `Err` of a `NoneError`.
+   * @returns The same `Ok` when the step returns an `Ok`, or the `Err` or `Defect` the step returned; a `Defect` when the callback throws, its promise rejects or it returns something else than a Result or an Optional.
+   * @example
+   * ok(user).flatTap(save); // AsyncResult<User, NotSaved>
+   */
+  flatTap<This, R extends ResultLike>(this: This, effect: (value: OkOf<This>) => R): LiftResult<R, OkOf<This>, ErrOf<This> | ErrOf<R>, This>;
+  flatTap(effect: (value: unknown) => unknown): unknown {
+    if (!this.isOk()) {
+      return skip(this, [effect], settlePending);
+    }
+
+    const { value } = this;
+
+    return attempt(
+      () => effect(value),
+      (produced) => expectResult(produced).and(ok(value))
+    );
   }
 
   /**
@@ -449,12 +474,10 @@ export abstract class ResultCore<T, E> {
   /**
    * Turns an `Err` into an `Ok`. A `Defect` is not recovered: use `recoverDefect` for it.
    *
-   * @param handler - Called with the error of an `Err`, returns the recovered value. A promise makes the chain async. A returned Result is flattened.
-   * @returns An `Ok` of the recovered value, or the Result the callback returned; a `Defect` when the callback throws or its promise rejects.
+   * @param handler - Called with the error of an `Err`, returns the recovered value. A promise makes the chain async. Whatever it returns becomes the value, a Result included: use `orElse` to fall back on a Result.
+   * @returns An `Ok` of the recovered value; a `Defect` when the callback throws or its promise rejects.
    */
   recover<This, U>(this: This, handler: (error: ErrOf<This>) => U & AnyOnly<Awaited<U>>): LiftResult<U, OkOf<This> | AnyToUnknown<Awaited<U>>, never, This>;
-  recover<This, R extends ReturnedResult>(this: This, handler: (error: ErrOf<This>) => R): LiftResult<R, OkOf<This> | OkOf<R>, ErrOf<R>, This>;
-  recover<This, U>(this: This, handler: (error: ErrOf<This>) => U & ResultOnly<Awaited<U>>): LiftResult<U, OkOf<This> | FlatOk<Awaited<U>>, FlatErr<Awaited<U>>, This>;
   recover<This, U>(this: This, handler: (error: ErrOf<This>) => U & AsyncOnly<U>): LiftResult<U, OkOf<This> | Awaited<U>, never, This>;
   recover<This, U>(this: This, handler: (error: ErrOf<This>) => U): ModeResult<OkOf<This> | U, never, This>;
   recover(handler: (error: unknown) => unknown): unknown {
@@ -464,26 +487,22 @@ export abstract class ResultCore<T, E> {
 
     const { error } = this;
 
-    return attempt(() => handler(error), okOrResult);
+    return attempt(() => handler(error), ok);
   }
 
   /**
    * Turns an `Err` into an `Ok` when its error satisfies a predicate. A type guard removes the recovered errors from the error type.
    *
    * @param predicate - Called with the error of an `Err`. A type guard removes the recovered errors from the error type; a promise makes the chain async.
-   * @param handler - Called with a matching error, returns the recovered value. A promise makes the chain async. A returned Result is flattened.
-   * @returns An `Ok` of the recovered value, the Result the handler returned, or the same Result when the error does not match; a `Defect` when a callback throws.
+   * @param handler - Called with a matching error, returns the recovered value. A promise makes the chain async. Whatever it returns becomes the value, a Result included.
+   * @returns An `Ok` of the recovered value, or the same Result when the error does not match; a `Defect` when a callback throws.
    * @example
    * fetchUser(id).recoverIf(isNotFound, () => GUEST); // AsyncResult<User, Timeout>
    */
   recoverIf<This, F extends ErrOf<This>, U>(this: This, predicate: (error: ErrOf<This>) => error is F, handler: (error: F) => U & AnyOnly<Awaited<U>>): LiftResult<U, OkOf<This> | AnyToUnknown<Awaited<U>>, Exclude<ErrOf<This>, F>, This>;
-  recoverIf<This, F extends ErrOf<This>, R extends ReturnedResult>(this: This, predicate: (error: ErrOf<This>) => error is F, handler: (error: F) => R): LiftResult<R, OkOf<This> | OkOf<R>, Exclude<ErrOf<This>, F> | ErrOf<R>, This>;
-  recoverIf<This, F extends ErrOf<This>, U>(this: This, predicate: (error: ErrOf<This>) => error is F, handler: (error: F) => U & ResultOnly<Awaited<U>>): LiftResult<U, OkOf<This> | FlatOk<Awaited<U>>, Exclude<ErrOf<This>, F> | FlatErr<Awaited<U>>, This>;
   recoverIf<This, F extends ErrOf<This>, U>(this: This, predicate: (error: ErrOf<This>) => error is F, handler: (error: F) => U & AsyncOnly<U>): LiftResult<U, OkOf<This> | Awaited<U>, Exclude<ErrOf<This>, F>, This>;
   recoverIf<This, F extends ErrOf<This>, U>(this: This, predicate: (error: ErrOf<This>) => error is F, handler: (error: F) => U): ModeResult<OkOf<This> | U, Exclude<ErrOf<This>, F>, This>;
   recoverIf<This, P extends boolean | PromiseLike<boolean>, U>(this: This, predicate: (error: ErrOf<This>) => P, handler: (error: ErrOf<This>) => U & AnyOnly<Awaited<U>>): LiftResult<P | U, OkOf<This> | AnyToUnknown<Awaited<U>>, ErrOf<This>, This>;
-  recoverIf<This, P extends boolean | PromiseLike<boolean>, R extends ReturnedResult>(this: This, predicate: (error: ErrOf<This>) => P, handler: (error: ErrOf<This>) => R): LiftResult<P | R, OkOf<This> | OkOf<R>, ErrOf<This> | ErrOf<R>, This>;
-  recoverIf<This, P extends boolean | PromiseLike<boolean>, U>(this: This, predicate: (error: ErrOf<This>) => P, handler: (error: ErrOf<This>) => U & ResultOnly<Awaited<U>>): LiftResult<P | U, OkOf<This> | FlatOk<Awaited<U>>, ErrOf<This> | FlatErr<Awaited<U>>, This>;
   recoverIf<This, U>(this: This, predicate: (error: ErrOf<This>) => boolean | PromiseLike<boolean>, handler: (error: ErrOf<This>) => U & AsyncOnly<U>): LiftResult<U, OkOf<This> | Awaited<U>, ErrOf<This>, This>;
   recoverIf<This, P extends boolean | PromiseLike<boolean>, U>(this: This, predicate: (error: ErrOf<This>) => P, handler: (error: ErrOf<This>) => U): LiftResult<P, OkOf<This> | U, ErrOf<This>, This>;
   recoverIf(predicate: (error: unknown) => boolean, handler: (error: unknown) => unknown): unknown {
@@ -494,7 +513,7 @@ export abstract class ResultCore<T, E> {
     const { error } = this;
 
     return attempt(() => predicate(error), (isMatching) => isMatching
-      ? attempt(() => handler(error), okOrResult)
+      ? attempt(() => handler(error), ok)
       : err(error));
   }
 
@@ -535,12 +554,10 @@ export abstract class ResultCore<T, E> {
   /**
    * Turns a `Defect` into an `Ok`.
    *
-   * @param handler - Called with the cause of a `Defect`, returns the recovered value. A promise makes the chain async. A returned Result is flattened.
-   * @returns An `Ok` of the recovered value, or the Result the handler returned; a `Defect` of the new cause when the callback throws or its promise rejects.
+   * @param handler - Called with the cause of a `Defect`, returns the recovered value. A promise makes the chain async. Whatever it returns becomes the value, a Result included.
+   * @returns An `Ok` of the recovered value; a `Defect` of the new cause when the callback throws or its promise rejects.
    */
   recoverDefect<This, U>(this: This, handler: (cause: unknown) => U & AnyOnly<Awaited<U>>): LiftResult<U, AnyToUnknown<Awaited<U>>, ErrOf<This>, This>;
-  recoverDefect<This, R extends ReturnedResult>(this: This, handler: (cause: unknown) => R): LiftResult<R, OkOf<This> | OkOf<R>, ErrOf<This> | ErrOf<R>, This>;
-  recoverDefect<This, U>(this: This, handler: (cause: unknown) => U & ResultOnly<Awaited<U>>): LiftResult<U, OkOf<This> | FlatOk<Awaited<U>>, ErrOf<This> | FlatErr<Awaited<U>>, This>;
   recoverDefect<This, U>(this: This, handler: (cause: unknown) => U & AsyncOnly<U>): LiftResult<U, OkOf<This> | Awaited<U>, ErrOf<This>, This>;
   recoverDefect<This, U>(this: This, handler: (cause: unknown) => U): ModeResult<OkOf<This> | U, ErrOf<This>, This>;
   recoverDefect(handler: (cause: unknown) => unknown): unknown {
@@ -550,7 +567,7 @@ export abstract class ResultCore<T, E> {
 
     const { cause } = this;
 
-    return attempt(() => handler(cause), okOrResult);
+    return attempt(() => handler(cause), ok);
   }
 
   /**
@@ -994,19 +1011,6 @@ export function defect(cause: unknown): SyncResult<never, never> {
  */
 export function isResult(value: unknown): value is UnknownResult {
   return value instanceof ResultCore;
-}
-
-/**
- * Settles what a value callback produced: a Result is kept as it is, anything else becomes an `Ok`.
- *
- * @param produced - The settled value the callback returned.
- * @returns The Result itself, or an `Ok` of the value.
- * @internal
- */
-export function okOrResult(produced: unknown): UnknownResult {
-  return isResult(produced)
-    ? produced
-    : ok(produced);
 }
 
 /**

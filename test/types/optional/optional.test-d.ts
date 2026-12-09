@@ -55,8 +55,8 @@ describe('Optional statics', () => {
     expectTypeOf(Optional.fromResult(result)).toEqualTypeOf<OptionalType<number>>();
   });
 
-  it('fromResult strips undefined from the value and keeps null', () => {
-    expectTypeOf(Optional.fromResult(ok<number | null | undefined>(1))).toEqualTypeOf<OptionalType<number | null>>();
+  it('fromResult keeps undefined and null', () => {
+    expectTypeOf(Optional.fromResult(ok<number | null | undefined>(1))).toEqualTypeOf<OptionalType<number | null | undefined>>();
   });
 
   it('fromResult rejects an AsyncResult', () => {

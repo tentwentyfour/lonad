@@ -4,9 +4,9 @@
   "type": "module",
   "scripts": {
     "check": "npm run check:5.4 && npm run check:5.8 && npm run check:6.0 && npm run check:7",
-    "check:5.4": "node node_modules/typescript-5.4/bin/tsc -p tsconfig.esm.json && node node_modules/typescript-5.4/bin/tsc -p tsconfig.bundler.json && node node_modules/typescript-5.4/bin/tsc -p tsconfig.node16.json",
-    "check:5.8": "node node_modules/typescript-5.8/bin/tsc -p tsconfig.json && node node_modules/typescript-5.8/bin/tsc -p tsconfig.bundler.json && node node_modules/typescript-5.8/bin/tsc -p tsconfig.node16.json",
-    "check:6.0": "node node_modules/typescript-6.0/bin/tsc -p tsconfig.json && node node_modules/typescript-6.0/bin/tsc -p tsconfig.bundler.json && node node_modules/typescript-6.0/bin/tsc -p tsconfig.node16.json",
+    "check:5.4": "node node_modules/typescript-5.4/bin/tsc -p tsconfig.esm.json && node node_modules/typescript-5.4/bin/tsc -p tsconfig.bundler.json && node node_modules/typescript-5.4/bin/tsc -p tsconfig.node16.json && node node_modules/typescript-5.4/bin/tsc -p tsconfig.node10.json",
+    "check:5.8": "node node_modules/typescript-5.8/bin/tsc -p tsconfig.json && node node_modules/typescript-5.8/bin/tsc -p tsconfig.bundler.json && node node_modules/typescript-5.8/bin/tsc -p tsconfig.node16.json && node node_modules/typescript-5.8/bin/tsc -p tsconfig.node10.json",
+    "check:6.0": "node node_modules/typescript-6.0/bin/tsc -p tsconfig.json && node node_modules/typescript-6.0/bin/tsc -p tsconfig.bundler.json && node node_modules/typescript-6.0/bin/tsc -p tsconfig.node16.json && node node_modules/typescript-6.0/bin/tsc -p tsconfig.node10.json --ignoreDeprecations 6.0",
     "check:7": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json && node ../../node_modules/typescript/bin/tsc -p tsconfig.bundler.json && node ../../node_modules/typescript/bin/tsc -p tsconfig.node16.json"
   },
   "devDependencies": {

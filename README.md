@@ -22,7 +22,8 @@ If you are upgrading from 0.3, have a look at [MIGRATION.md](MIGRATION.md). All 
 - **Sync Optional** - An `Optional<T>` is always sync and can be read right away. For async code, use a `Result` instead.
 - **No crashes in a Result chain** - If a callback throws or rejects, the chain returns a `Defect` instead of throwing. A `Defect` is not an `Err`, which means a bug is never mistaken for an expected error.
 - **No `any`** - A value typed `any`, such as the return value of `JSON.parse`, becomes `unknown` inside a Result or an Optional. It has to be narrowed before it can be used.
-- **One rule for missing values** - Whenever a value enters an Optional, `undefined` results in `None`. `null` is a value like any other.
+- **One rule for missing values** - `from`, `Optional.when` and `prop` treat `undefined` as a missing value and return `None`. `null` is a value like any other.
+- **Monad laws** - `map` and `flatMap` follow the monad laws. `map` always wraps what the callback returns, and only `flatMap` and its siblings continue with a returned Result or Optional. See [Monad laws](#monad-laws).
 
 ## Table of Contents
 
@@ -37,6 +38,7 @@ If you are upgrading from 0.3, have a look at [MIGRATION.md](MIGRATION.md). All 
 - [JSON](#json)
 - [Iteration](#iteration)
 - [Checking for a Result or an Optional](#checking-for-a-result-or-an-optional)
+- [Monad laws](#monad-laws)
 - [Types](#types)
 
 ## Installation
@@ -47,20 +49,51 @@ npm install lonad
 
 Lonad is ESM only and requires Node 22.12 or later. On these versions it can also be loaded from CommonJS with `require()`. The package is written in TypeScript and ships its own type declarations.
 
-The types require [![TypeScript](https://img.shields.io/badge/TypeScript-%E2%89%A55.4-blue)](https://www.typescriptlang.org/) and `moduleResolution` set to `node16`, `nodenext` or `bundler`. The older `node10` setting is not supported.
+The types require [![TypeScript](https://img.shields.io/badge/TypeScript-%E2%89%A55.4-blue)](https://www.typescriptlang.org/) and `moduleResolution` set to `node16`, `nodenext` or `bundler`. The older `node` (`node10`) setting requires the `paths` entries in [Using lonad with `moduleResolution: "node"`](#using-lonad-with-moduleresolution-node).
 
 The types are tested against the following setups on every build:
 
-| TypeScript | ESM with `node16` | ESM with `nodenext` | ESM with `bundler` | CommonJS with `nodenext` |
-| --- | --- | --- | --- | --- |
-| 5.4 | ✓ | ✓ | ✓ | ✗ |
-| 5.8 | ✓ | ✓ | ✓ | ✓ |
-| 6.0 | ✓ | ✓ | ✓ | ✓ |
-| 7 | ✓ | ✓ | ✓ | ✓ |
+| TypeScript | ESM with `node16` | ESM with `nodenext` | ESM with `bundler` | CommonJS with `nodenext` | `node` with `paths` |
+| --- | --- | --- | --- | --- | --- |
+| 5.4 | ✓ | ✓ | ✓ | ✗¹ | ✓ |
+| 5.8 | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.0 | ✓ | ✓ | ✓ | ✓ | ⚠² |
+| 7 | ✓ | ✓ | ✓ | ✓ | ✗³ |
+
+1. TypeScript 5.4 does not allow a CommonJS file to `require()` an ES module.
+2. TypeScript 6.0 deprecates `moduleResolution: "node"` and requires `"ignoreDeprecations": "6.0"`.
+3. TypeScript 7 removes `moduleResolution: "node"`.
 
 Importing lonad from a CommonJS file requires [![TypeScript](https://img.shields.io/badge/TypeScript-%E2%89%A55.8-blue)](https://www.typescriptlang.org/) and `module` set to `nodenext`. On TypeScript 5.9 or later, `node20` works as well.
 
 > With `node16`, TypeScript does not allow a CommonJS file to `require()` an ES module, and reports an error when importing lonad.
+
+### Using lonad with `moduleResolution: "node"`
+
+Projects that compile to CommonJS with `moduleResolution` set to `node` (`node10`) run lonad without changes, for example with `ts-node`. Node loads lonad through `require()`.
+
+TypeScript does not read the `exports` and `imports` fields of `package.json` with this setting, and reports `Cannot find module 'lonad'`. Add both entries to `paths` in your `tsconfig.json`:
+
+```json
+{
+  "compilerOptions": {
+    "module":           "commonjs",
+    "moduleResolution": "node",
+    "paths": {
+      "lonad":    ["./node_modules/lonad/dist/index"],
+      "#lonad/*": ["./node_modules/lonad/dist/*"]
+    }
+  }
+}
+```
+
+The `lonad` entry finds the type declarations. The `#lonad/*` entry finds the files they import. Without it, every lonad type is `any`. With `skipLibCheck`, TypeScript reports no error for this.
+
+The `lonad` entry has no file extension, so `tsconfig-paths/register` resolves `require('lonad')` to `dist/index.js`. An entry ending in `index.d.ts` makes `require('lonad')` fail at runtime.
+
+> Node 22.12 or later is required. Older versions throw `ERR_REQUIRE_ESM` on `require('lonad')`.
+
+> TypeScript 6.0 deprecates `moduleResolution: "node"` and requires `"ignoreDeprecations": "6.0"`. TypeScript 7 removes it.
 
 ## Getting started
 
@@ -125,11 +158,13 @@ This section is an overview of which method to use for which task. Each method i
 | Start from a value that could be `null` or `undefined` | `Result.fromNullable(value, () => error)` |
 | Run code that could throw | `Result.try(run, onThrow?)` |
 | Start from a promise | `Result.fromPromise(promise, onReject?)` |
-| Transform the value, or run a step that can fail | `map(fn)` |
-| Run a step that can fail, with its own error | `flatMap(fn, mapError)` |
+| Transform the value | `map(fn)` |
+| Run a step that can fail | `flatMap(fn)`, or `flatMap(fn, mapError)` to give it its own error |
 | Turn a missing value from an Optional into an error | `flatMap(fn)` |
 | Turn a value into an error if it fails a check | `filter(predicate, onReject)`, `reject(predicate, onReject)` |
-| Run a side effect, such as logging or saving | `tap(fn)`, `tapErr(fn)`, `tapDefect(fn)` |
+| Run a side effect, such as logging | `tap(fn)`, `tapErr(fn)`, `tapDefect(fn)` |
+| Run a step that can fail, but keep the value, such as saving | `flatTap(fn)` |
+| Continue with a Result that the Result holds | `flatten()` |
 | Replace the error | `mapErr(fn)` |
 | Turn an error back into a value | `recover(fn)`, or `recoverIf(predicate, fn)` for some errors only |
 | Try something else after an error | `orElse(fn)` |
@@ -144,8 +179,10 @@ This section is an overview of which method to use for which task. Each method i
 | Start from a value that could be `undefined` | `from(value)` |
 | Wrap a value you know is there | `some(value)` |
 | Read a nested property | `prop(key)` |
-| Transform the value, or run a step that can return nothing | `map(fn)` |
-| Run a step that returns a Result | `flatMap(fn)` |
+| Transform the value | `map(fn)` |
+| Run a step that can return nothing | `flatMap((value) => from(fn(value)))` |
+| Run a step that returns an Optional or a Result | `flatMap(fn)` |
+| Continue with an Optional that the Optional holds | `flatten()` |
 | Use a fallback Optional | `or(other)`, `orElse(fn)` |
 | Turn a missing value into an error | `okOr(error)`, `okOrElse(fn)` |
 | Run an async step | Convert it to a Result with `okOr(error)`, then use `map(fn)` |
@@ -153,10 +190,12 @@ This section is an overview of which method to use for which task. Each method i
 
 ### Choosing between similar methods
 
-- `map` and `flatMap` both flatten a Result returned by the callback. `map(save)` does not return a Result inside a Result. On an Optional, both flatten a returned Optional in the same way.
+- `map` wraps whatever the callback returns, even a Result. `ok(user).map(save)` returns an `Ok` that holds the Result of `save`. Use `flatMap` for a callback that returns a Result.
 - Use `flatMap` when the callback returns the other type. On a Result, it turns `None` into an `Err` with a `NoneError`, while `map` keeps the Optional as the value. On an Optional, it turns an `Err` into `None`.
 - Use the second argument of `flatMap` to give a single step its own error. It only replaces the error of that step.
-- Use `tap` instead of `map` for a side effect. It keeps the value, but if the side effect returns an `Err`, the chain continues with that `Err`.
+- Use `tap` for a side effect, like logging. It keeps the value and ignores what the side effect returns. If the side effect returns a Result, TypeScript reports an error, since a failed step would be lost.
+- `flatten()` is the same as `flatMap((value) => value)`. Use it when a Result holds a Result, for example after `Result.fromPromise` with an async function that returns a Result.
+- Use `flatTap` for a step that can fail but does not change the value, like saving. It keeps the value, but if the step returns an `Err`, the chain continues with that `Err`.
 - Use `recover` to turn an error into a value, and `orElse` to try another operation that can fail as well.
 - `recover`, `recoverIf`, `or` and `orElse` never handle a `Defect`. A `Defect` is a bug and has to be handled explicitly with `recoverDefect` or `catchDefect`.
 - In an async chain, `await` the end of the chain. This returns a `SyncResult`, which can be read right away.
@@ -247,8 +286,8 @@ Result.fromPromise(fetchCount()); // instead of fetchCount().then(ok, err)
 |---|---|
 | `Result.ok(value)` / `ok(value)` | An `Ok` holding the value. Without a value, `ok()` returns a `SyncResult<void, never>`, for a step that has nothing to return. |
 | `Result.err(error)` / `err(error)` | An `Err` holding the error. |
-| `Result.try(run, onThrow?)` | An `Ok` holding the return value of `run`, or the Result that `run` returned. If `run` throws, it returns a `Defect`, or an `Err` with the return value of `onThrow`. If `run` is async, it returns an `AsyncResult`. |
-| `Result.fromPromise(promise, onReject?)` | An `AsyncResult` holding the resolved value, or the Result the promise resolved to. If the promise rejects, it returns a `Defect`, or an `Err` with the return value of `onReject`. |
+| `Result.try(run, onThrow?)` | An `Ok` holding the return value of `run`. If `run` throws, it returns a `Defect`, or an `Err` with the return value of `onThrow`. If `run` is async, it returns an `AsyncResult`. |
+| `Result.fromPromise(promise, onReject?)` | An `AsyncResult` holding the resolved value. If the promise rejects, it returns a `Defect`, or an `Err` with the return value of `onReject`. |
 | `Result.fromNullable(value, onNullish)` | An `Ok` holding the value. If the value is `null`, `undefined` or `None`, it returns an `Err` with the return value of `onNullish`. An Optional is unwrapped, and a promise makes the Result async. |
 
 `ok` wraps any value, including `null` and `undefined`. It should only be used for values that your own code produced. For values that come from outside, like a request, a file or a caller written in JavaScript, start with `fromNullable`, `try` or `fromPromise` instead. This way a missing value or a failure ends up as an `Err`, and not as an `Ok`.
@@ -267,20 +306,24 @@ function readConfig(text: string) {
 const port = Result.fromNullable(process.env.PORT, () => 'PORT is not set'); // SyncResult<string, 'PORT is not set'>
 ```
 
+> `try` and `fromPromise` keep a Result returned by `run` or by the promise as the value. To continue with that Result, chain `flatten()`.
+
 ### Transforming
 
 Each of these methods only runs on the variants listed in the "Runs on" column. On all other variants, it returns the Result as it is. For example, `map` on an `Err` returns the same `Err`.
 
 | Method | Runs on | Description |
 |---|---|---|
-| `map(fn)` | `Ok` | Replaces the value with the return value of `fn`. If `fn` returns a Result, that Result replaces the one `map` was called on. |
+| `map(fn)` | `Ok` | Replaces the value with the return value of `fn`. A Result returned by `fn` becomes the value as well. |
 | `flatMap(fn, mapError?)` | `Ok` | Replaces the Result with the Result returned by `fn`, and combines the error types of both. If `mapError` is passed, it replaces the error of the Result returned by `fn`, and only that error. |
 | `and(other)` | `Ok` | Replaces the Result with `other`. |
 | `zip(other)` | `Ok` | Combines the value with the value of `other` into a pair: `Ok([a, b])`. |
 | `filter(predicate, onReject)` | `Ok` | Keeps the value if `predicate` returns `true`. Otherwise it returns an `Err` with the return value of `onReject`. If `predicate` is a type guard, the value type is narrowed. |
 | `reject(predicate, onReject)` | `Ok` | The opposite of `filter`. If `predicate` returns `true`, it returns an `Err` with the return value of `onReject`. Otherwise the value is kept. If `predicate` is a type guard, its type is removed from the value type. |
 | `mapErr(fn)` | `Err` | Replaces the error with the return value of `fn`. |
-| `tap(fn)` / `tapErr(fn)` / `tapDefect(fn)` | `Ok` / `Err` / `Defect` | Runs `fn` as a side effect and returns the Result unchanged. If the `fn` of `tap` returns an `Err` or a `Defect`, that one is returned instead. |
+| `tap(fn)` / `tapErr(fn)` / `tapDefect(fn)` | `Ok` / `Err` / `Defect` | Runs `fn` as a side effect and returns the Result unchanged. What `fn` returns is ignored. If the `fn` of `tap` returns a Result, `tap` returns a `ResultInTap`, which is a type error as soon as it is used. |
+| `flatTap(fn)` | `Ok` | Runs `fn`, which returns a Result, and keeps the value. If that Result is an `Err` or a `Defect`, it is returned instead. The error types of both are combined. |
+| `flatten()` | `Ok` | Replaces the Result with the Result that the `Ok` holds, and combines the error types of both. Only works on a Result whose value is a Result, an Optional or a promise of one. |
 
 ```ts
 import { err, ok, type SyncResult } from 'lonad';
@@ -321,9 +364,11 @@ const labelled = ok('21')
   .map((value) => value * 2); // SyncResult<number, 'not a number' | 'negative'>
 ```
 
-If a callback of `map`, `recover`, `recoverIf`, `recoverDefect` or `Result.try` returns a Result, the method returns that Result instead of wrapping it, just like `then` does with a promise. The same applies to a promise passed to `Result.fromPromise`.
+`map` never looks at what its callback returns. If the callback returns a Result, `map` returns an `Ok` that holds it. This is what makes `map` behave the same for every value, including in generic code. A callback that returns a Result belongs in `flatMap`.
 
-This also applies to `tap`. If the side effect returns an `Err`, the chain continues with that `Err`. This way a failed save is never lost.
+For a side effect that can fail, like saving, use `flatTap`. It keeps the value, but if the step returns an `Err`, the chain continues with that `Err`. This way a failed save is never lost. `tap` on the other hand ignores what its callback returns, and is meant for side effects that cannot fail, like logging. If its callback returns a Result, `tap` returns a `ResultInTap` instead of a Result. This type has no methods, so TypeScript reports an error as soon as the chain continues, is returned or is read.
+
+> A chain that ends in `tap(save)` and whose result is never used is not reported, since nothing reads the `ResultInTap`.
 
 ```ts
 import { err, ok, type SyncResult } from 'lonad';
@@ -334,28 +379,29 @@ function save(name: string): SyncResult<string, 'database down'> {
     : ok(name);
 }
 
-const saved = ok('Jane').tap(save); // SyncResult<string, 'database down'>
+const saved = ok('Jane').flatTap(save); // SyncResult<string, 'database down'>
 const greeting = ok('Jane')
-  .map(save)
-  .map((name) => `Hello ${name}`); // SyncResult<string, 'database down'>, not an Ok holding a Result
+  .flatMap(save)
+  .map((name) => `Hello ${name}`); // SyncResult<string, 'database down'>
+const nested = ok('Jane').map(save); // SyncResult<SyncResult<string, 'database down'>, never>
 ```
 
-An Optional is not a Result. `ok(user).map((user) => from(user.email))` returns a `SyncResult<Optional<string>, never>`. Use `flatMap` if a missing email should become an `Err`.
-
-> The constructors do not flatten. `ok(err('x'))` is an `Ok` that holds an `Err`.
+An Optional returned by `map` is kept as the value as well. `ok(user).map((user) => from(user.email))` returns a `SyncResult<Optional<string>, never>`. Use `flatMap` if a missing email should become an `Err`.
 
 ### Recovering
 
 | Method | Runs on | Description |
 |---|---|---|
-| `recover(fn)` | `Err` | Turns the `Err` into an `Ok` with the return value of `fn`. If `fn` returns a Result, that Result is returned. |
+| `recover(fn)` | `Err` | Turns the `Err` into an `Ok` with the return value of `fn`. |
 | `recoverIf(predicate, fn)` | `Err` | Same as `recover`, but only for the errors that `predicate` accepts. If `predicate` is a type guard, the recovered errors are removed from the error type. |
 | `or(other)` | `Err` | Replaces the Result with `other`. |
 | `orElse(fn)` | `Err` | Replaces the Result with the Result returned by `fn`. |
-| `recoverDefect(fn)` | `Defect` | Turns the `Defect` into an `Ok` with the return value of `fn`, which receives the cause. If `fn` returns a Result, that Result is returned. |
+| `recoverDefect(fn)` | `Defect` | Turns the `Defect` into an `Ok` with the return value of `fn`, which receives the cause. |
 | `catchDefect(fn)` | `Defect` | Turns the `Defect` into an `Err` with the return value of `fn`, which receives the cause. The type of that error is added to the error type. |
 
 > `recover`, `recoverIf`, `or` and `orElse` never recover a `Defect`. Only `recoverDefect` and `catchDefect` handle those.
+
+Just like `map`, `recover`, `recoverIf` and `recoverDefect` keep a Result returned by `fn` as the value. To fall back on another Result, use `orElse`.
 
 ```ts
 import { type Result } from 'lonad';
@@ -436,7 +482,7 @@ Every callback passed to a method that returns a Result is wrapped in a `try/cat
 
 > Methods that return a plain value instead of a Result (`match`, `unwrapOrElse`, `isOkAnd`, …) do not catch their callbacks. `unwrap`, `unwrapErr` and `merge` throw the cause of a `Defect`. On an `AsyncResult`, their promise rejects instead.
 
-A `Defect` is passed through unchanged by every method that does not handle it, such as `map`, `flatMap`, `filter`, `tap`, `mapErr`, `tapErr`, `recover`, `recoverIf`, `or` and `orElse`. To handle it, use `tapDefect` (for example to log it), `recoverDefect`, `catchDefect`, or the `defect` handler of `match`.
+A `Defect` is passed through unchanged by every method that does not handle it, such as `map`, `flatMap`, `filter`, `tap`, `flatTap`, `mapErr`, `tapErr`, `recover`, `recoverIf`, `or` and `orElse`. To handle it, use `tapDefect` (for example to log it), `recoverDefect`, `catchDefect`, or the `defect` handler of `match`.
 
 `Result.try` and `Result.fromPromise` also return a `Defect`, unless a function is passed that turns the cause into a typed error.
 
@@ -459,7 +505,7 @@ import { from, none, Optional, some } from 'lonad';
 
 some(1); // Optional<number>
 some(null); // Optional<null>: null is a value like any other
-some(undefined); // Optional<never>: undefined is always missing, so this is None
+some(undefined); // Optional<undefined>: some keeps every value
 none; // Optional<never>, a frozen value
 from(process.env.HOME); // Optional<string>: None when HOME is not set
 Optional.when(process.env.DEBUG === '1', () => 'verbose'); // Optional<string>
@@ -469,11 +515,25 @@ Optional.when(process.env.DEBUG === '1', () => 'verbose'); // Optional<string>
 
 ### Missing values
 
-A `Some` never holds `undefined`. Whenever a value enters an Optional, through `some`, `from`, `Optional.when`, the return value of a `map` callback or a property read by `prop`, `undefined` results in `None`. This matches how TypeScript marks a missing value: an optional property, `Map.get` and `Array.find` all return `undefined`.
+`from`, `Optional.when` and `prop` are used to read a value that can be missing. They return `None` for `undefined`. This matches how TypeScript marks a missing value: an optional property, `Map.get` and `Array.find` all return `undefined`.
 
-`null` on the other hand is a value like any other. `some(1).map(() => null)` returns `Some(null)`. This makes it possible to tell a field that was never set apart from one that was cleared on purpose. If `null` means missing in your data, for example in a JSON response, turn it into `undefined` first: `from(response.deletedAt ?? undefined)`.
+`some` and `map` keep every value, `undefined` included. `some(1).map(() => undefined)` returns a `Some` that holds `undefined`. For a step that can return nothing, use `flatMap` together with `from`:
 
-A callback that returns nothing results in `None` as well. Use `tap` instead of `map` for a side effect.
+```ts
+import { from, some } from 'lonad';
+
+interface User {
+  nickname?: string;
+}
+
+declare const user: User;
+
+some(user).map((found) => found.nickname); // Optional<string | undefined>, always a Some
+some(user).flatMap((found) => from(found.nickname)); // Optional<string>, None when there is no nickname
+some(user).prop('nickname'); // Optional<string>, the same in short
+```
+
+`null` on the other hand is a value like any other. `from(null)` returns `Some(null)`. This makes it possible to tell a field that was never set apart from one that was cleared on purpose. If `null` means missing in your data, for example in a JSON response, turn it into `undefined` first: `from(response.deletedAt ?? undefined)`.
 
 Results are not missing values either. `from(err('x'))` is a `Some` holding the `Err`.
 
@@ -481,12 +541,14 @@ Results are not missing values either. `from(err('x'))` is a `Some` holding the 
 
 | Method | Description |
 |---|---|
-| `map(fn)` | Replaces the value with the return value of `fn`. If `fn` returns `undefined`, it returns `None`. If `fn` returns an Optional, that Optional replaces the one `map` was called on. |
+| `map(fn)` | Replaces the value with the return value of `fn`. `undefined` and an Optional returned by `fn` become the value as well. |
 | `prop(key)` | Reads a property of the value. If the property is `undefined`, it returns `None`. If the property holds an Optional, that Optional replaces the one `prop` was called on. |
 | `flatMap(fn)` | Replaces the Optional with the Optional returned by `fn`. |
 | `filter(predicate)` | Keeps the value if `predicate` returns `true`. Otherwise it returns `None`. If `predicate` is a type guard, the value type is narrowed. |
 | `reject(predicate)` | The opposite of `filter`. If `predicate` returns `true`, it returns `None`. Otherwise the value is kept. If `predicate` is a type guard, its type is removed from the value type. |
-| `tap(fn)` | Runs `fn` as a side effect and returns the Optional unchanged. |
+| `tap(fn)` | Runs `fn` as a side effect and returns the Optional unchanged. If `fn` returns a Result, it returns a `ResultInTap`, just like on a Result. |
+| `flatTap(fn)` | Runs `fn`, which returns an Optional or a Result, and keeps the value. If `fn` returns `None` or an `Err`, it returns `None`. |
+| `flatten()` | Replaces the Optional with the Optional that the `Some` holds. Only works on an Optional whose value is an Optional or a Result. |
 | `or(other)`, `orElse(fn)` | Replace `None` with `other`, or with the Optional returned by `fn`. |
 | `and(other)` | Replaces a `Some` with `other`. |
 | `zip(other)` | Combines both values into a pair: `Some([a, b])`. If either of them is `None`, it returns `None`. |
@@ -683,8 +745,6 @@ Wherever a method expects a Result, an Optional can be passed as well, and the o
 | A Result method (`flatMap`, `or`, `orElse`, `and`, `zip`, `Result.all`, `any`, `validate`, `partition`) | `Ok(value)` | `Err(new NoneError())` | | | |
 | An Optional method (`flatMap`, `or`, `orElse`, `and`, `zip`, `xor`, `Optional.all`, `first`, `values`) and `Optional.fromResult` | | | `Some(value)` | `None` | throws its cause |
 
-A `Some` never holds `undefined`, so an `Ok(undefined)`, like the one returned by `ok()`, becomes `None`.
-
 A `Defect` is a bug, and an Optional does not catch errors. The bug stays a crash instead of becoming a missing value.
 
 > An `AsyncResult` passed to an Optional method throws a `TypeError`. It has to be awaited first.
@@ -774,7 +834,7 @@ const optional = Optional.fromJSON<null>(JSON.parse(JSON.stringify(some(null))))
 - If your error class has a `toJSON` method, lonad uses it, just like `JSON.stringify` would. To keep a `code`, add it in `toJSON`. `fromJSON` then returns the object your `toJSON` returned, since only your code knows how to turn it back into your class.
 - `Result.fromJSON` returns a `Defect` with a `TypeError` for anything that is not a serialized Result. `Optional.fromJSON` throws a `TypeError` in that case.
 - The class of an error is lost, so check a deserialized error by its `name` or your own `code`, and not with `instanceof` or `isNoneError`. The cause of a `Defect` that JSON cannot write, like a symbol or `undefined`, is lost as well.
-- `JSON.stringify` drops values it cannot write, like a function or a symbol. An `Ok` of such a value comes back as an `Ok` of `undefined`, and a `Some` comes back as `None`.
+- `JSON.stringify` drops values it cannot write, like a function or a symbol. An `Ok` of such a value comes back as an `Ok` of `undefined`, and a `Some` comes back as a `Some` of `undefined`.
 
 ## Iteration
 
@@ -802,6 +862,29 @@ Optional.isOptional(some(1)); // true
 Optional.isOptional(ok(1)); // false
 ```
 
+## Monad laws
+
+`Result` and `Optional` follow the monad laws. This means that every chain behaves the same for every value, and that a chain can be split into smaller functions, or merged into one, without changing what it returns. Lonad tests these laws for every variant.
+
+| Law | Result | Optional |
+|---|---|---|
+| Left identity | `ok(a).flatMap(f)` returns the same as `f(a)`. | `some(a).flatMap(f)` returns the same as `f(a)`. |
+| Right identity | `m.flatMap(ok)` returns the same as `m`. | `m.flatMap(some)` returns the same as `m`. |
+| Associativity | `m.flatMap(f).flatMap(g)` returns the same as `m.flatMap((a) => f(a).flatMap(g))`. | The same. |
+| Functor identity | `m.map((a) => a)` returns the same as `m`. | The same. |
+| Functor composition | `m.map(f).map(g)` returns the same as `m.map((a) => g(f(a)))`. | The same. |
+
+To keep these laws, the methods follow a few rules:
+
+- `map`, `recover`, `recoverIf`, `recoverDefect`, `Result.try` and `Result.fromPromise` wrap what they get. They never look at whether it is a Result or an Optional.
+- Only `flatMap`, `flatTap`, `flatten`, `orElse`, `or`, `and`, `zip` and the collection functions continue with a returned Result or Optional.
+- `some` and `map` keep `undefined`. Only `from`, `Optional.when` and `prop` treat it as missing.
+
+There are two deliberate exceptions on a Result:
+
+- A callback that throws returns a `Defect`. This is what keeps a Result chain from crashing.
+- A callback that returns a promise makes the chain async, and the promise is awaited. This is what makes [automatic async](#async-chains) possible.
+
 ## Types
 
 | Type | Description |
@@ -811,10 +894,11 @@ Optional.isOptional(ok(1)); // false
 | `AsyncResult<T, E>` | A Result that is still pending. |
 | `Optional<T>`, `Some`, `None` | An Optional and its two variants. |
 | `PromiseInOptional` | The type returned by `map`, `tap`, `prop`, `from` and `Optional.when` when they receive a promise. It has no methods, so any use of it is a type error. |
+| `ResultInTap` | The type returned by `tap` when its callback returns a Result. It has no methods, so any use of it is a type error. Use `flatTap` instead. |
 | `OkOf<R>`, `ErrOf<R>`, `ValueOf<O>` | The value or error type of a Result or an Optional. All three also accept an `AsyncResult` or a promise. |
 | `ResultLike`, `OptionalLike` | All types that the chaining methods accept. |
 | `LiftResult`, `ModeResult` | The return types of the Result methods, which are either sync or async. |
-| `Defined<T>` | `T` without `undefined` and `void`. This is the type that a `Some` holds. |
+| `Defined<T>` | `T` without `undefined` and `void`. This is the type that `from`, `Optional.when` and `prop` keep. |
 | `PresentValue<T>` | `T` without `undefined`, with an Optional unwrapped. This is the type that `from` keeps. |
 | `AllOk<R>`, `AllErr<R>`, `ValidateErr<R>` | The values returned by `Result.all`, the errors returned by `Result.any`, and the errors returned by `Result.validate`, for a collection `R`. |
 | `AllValues<O>` | The values returned by `Optional.all`, for a collection `O`. |

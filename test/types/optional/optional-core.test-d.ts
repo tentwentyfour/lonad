@@ -21,6 +21,7 @@ import type { AsyncResult } from '#lonad/result/async-result';
 import {
   err,
   ok,
+  type ResultInTap,
   type SyncResult,
 } from '#lonad/result/result-core';
 
@@ -48,24 +49,29 @@ function isString(value: string | number): value is string {
 }
 
 describe('constructors', () => {
-  it('some of undefined is an Optional of never', () => {
-    expectTypeOf(some(undefined)).toEqualTypeOf<Optional<never>>();
+  it('some of undefined is an Optional of undefined', () => {
+    expectTypeOf(some(undefined)).toEqualTypeOf<Optional<undefined>>();
   });
 
-  it('some strips undefined and keeps null', () => {
-    expectTypeOf(some(maybeText)).toEqualTypeOf<Optional<string>>();
+  it('some keeps undefined and null', () => {
+    expectTypeOf(some(maybeText)).toEqualTypeOf<Optional<string | undefined>>();
     expectTypeOf(some(null)).toEqualTypeOf<Optional<null>>();
-    expectTypeOf(some(maybeNullText)).toEqualTypeOf<Optional<string | null>>();
+    expectTypeOf(some(maybeNullText)).toEqualTypeOf<Optional<string | null | undefined>>();
   });
 
-  it('map to undefined gives an Optional of never', () => {
-    expectTypeOf(some(1).map(() => undefined)).toEqualTypeOf<Optional<never>>();
-    expectTypeOf(some(1).map(() => {})).toEqualTypeOf<Optional<never>>();
+  it('map to undefined gives an Optional of undefined', () => {
+    expectTypeOf(some(1).map(() => undefined)).toEqualTypeOf<Optional<undefined>>();
+    expectTypeOf(some(1).map(() => {})).toEqualTypeOf<Optional<void>>();
   });
 
-  it('map strips undefined and keeps null', () => {
-    expectTypeOf(some(1).map((): string | null | undefined => maybeNullText)).toEqualTypeOf<Optional<string | null>>();
+  it('map keeps undefined and null', () => {
+    expectTypeOf(some(1).map((): string | null | undefined => maybeNullText)).toEqualTypeOf<Optional<string | null | undefined>>();
     expectTypeOf(some(1).map(() => null)).toEqualTypeOf<Optional<null>>();
+  });
+
+  it('flatMap with from strips undefined and keeps null', () => {
+    expectTypeOf(some(1).flatMap((): Optional<string | null> => from(maybeNullText))).toEqualTypeOf<Optional<string | null>>();
+    expectTypeOf(some(1).flatMap(() => from(maybeNullText))).toEqualTypeOf<Optional<string | null>>();
   });
 
   it('from strips undefined', () => {
@@ -141,28 +147,65 @@ describe('a promise', () => {
 });
 
 describe('map with a callback that returns an Optional', () => {
-  it('flattens the Optional', () => {
-    expectTypeOf(optionalNumber.map(() => optionalText)).toEqualTypeOf<Optional<string>>();
+  it('keeps the Optional as the value', () => {
+    expectTypeOf(optionalNumber.map(() => optionalText)).toEqualTypeOf<Optional<Optional<string>>>();
   });
 
   it('keeps a Result as the value', () => {
     expectTypeOf(optionalNumber.map(() => ok(1))).toEqualTypeOf<Optional<SyncResult<number, never>>>();
   });
 
-  it('flattens an Optional returned for some values and keeps the others', () => {
+  it('keeps an Optional returned for some values as the value', () => {
     expectTypeOf(optionalNumber.map((value) => value > 0
       ? optionalText
-      : value)).toEqualTypeOf<Optional<string | number>>();
-    expectTypeOf(optionalNumber.map((value) => value > 0
-      ? some(value)
-      : undefined)).toEqualTypeOf<Optional<number>>();
+      : value)).toEqualTypeOf<Optional<Optional<string> | number>>();
   });
 });
 
 describe('map with a nullable callback', () => {
-  it('strips undefined and keeps null', () => {
+  it('keeps undefined and null', () => {
     expectTypeOf(profile.map((value) => value.address)).toEqualTypeOf<Optional<string | null>>();
-    expectTypeOf(profile.map((value) => value.nickname)).toEqualTypeOf<Optional<string>>();
+    expectTypeOf(profile.map((value) => value.nickname)).toEqualTypeOf<Optional<string | undefined>>();
+  });
+});
+
+describe('tap', () => {
+  it('gives a ResultInTap for an effect that returns a Result', () => {
+    expectTypeOf(optionalNumber.tap(() => ok('saved'))).toEqualTypeOf<ResultInTap>();
+    expectTypeOf(optionalNumber.tap((value) => value > 0
+      ? undefined
+      : err('negative'))).toEqualTypeOf<ResultInTap>();
+  });
+
+  it('keeps the Optional for an effect that returns an Optional, any or nothing', () => {
+    expectTypeOf(optionalNumber.tap(() => none)).toEqualTypeOf<Optional<number>>();
+    expectTypeOf(optionalNumber.tap(returnAny)).toEqualTypeOf<Optional<number>>();
+    expectTypeOf(optionalNumber.tap(() => undefined)).toEqualTypeOf<Optional<number>>();
+  });
+});
+
+describe('flatten', () => {
+  it('continues with the Optional a Some holds', () => {
+    expectTypeOf(some(some(1)).flatten()).toEqualTypeOf<Optional<number>>();
+    expectTypeOf(optionalNumber.map(() => optionalText).flatten()).toEqualTypeOf<Optional<string>>();
+    expectTypeOf(some(ok(1)).flatten()).toEqualTypeOf<Optional<number>>();
+  });
+
+  it('rejects an Optional whose value is not an Optional', () => {
+    expectTypeOf(some(some('text')).flatten()).toEqualTypeOf<Optional<string>>();
+
+    // @ts-expect-error the value is not an Optional
+    optionalNumber.flatten();
+  });
+});
+
+describe('flatTap', () => {
+  it('keeps the value type and rejects a plain value', () => {
+    expectTypeOf(profile.flatTap((value) => from(value.nickname))).toEqualTypeOf<Optional<Profile>>();
+    expectTypeOf(optionalNumber.flatTap(() => ok('saved'))).toEqualTypeOf<Optional<number>>();
+
+    // @ts-expect-error a plain value is neither an Optional nor a Result
+    optionalNumber.flatTap(() => 1);
   });
 });
 
@@ -568,8 +611,12 @@ function passed<T>(source: Optional<T>): Optional<T> {
     .filter(() => true);
 }
 
-function definedOf<T>(source: Optional<T | undefined>): Optional<T> {
-  return source.map((value) => value);
+function definedOf<T>(source: Optional<T | undefined>): Optional<Defined<T>> {
+  return source.flatMap((value) => from(value));
+}
+
+function flattenedOptional<T>(source: Optional<Optional<T>>): Optional<T> {
+  return source.flatten();
 }
 
 function chained<T>(source: Optional<T>): Optional<T> {
@@ -620,6 +667,7 @@ describe('generic code', () => {
     expectTypeOf(passed(optionalNumber)).toEqualTypeOf<Optional<number>>();
     expectTypeOf(definedOf(some<number | undefined>(1))).toEqualTypeOf<Optional<number>>();
     expectTypeOf(chained(optionalNumber)).toEqualTypeOf<Optional<number>>();
+    expectTypeOf(flattenedOptional(some(optionalNumber))).toEqualTypeOf<Optional<number>>();
     expectTypeOf(either(optionalNumber, optionalNumber)).toEqualTypeOf<Optional<number>>();
     expectTypeOf(paired(optionalNumber, optionalText)).toEqualTypeOf<Optional<[number, string]>>();
     expectTypeOf(required(optionalNumber, 'missing')).toEqualTypeOf<SyncResult<number, string>>();

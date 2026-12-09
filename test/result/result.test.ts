@@ -160,13 +160,17 @@ describe('Result.try', () => {
 });
 
 describe('Result.try with a function that returns a Result', () => {
-  it('flattens the Result', () => {
-    expect(Result.try(() => ok(1))).toEqual(ok(1));
-    expect(Result.try(() => err('failed'))).toEqual(err('failed'));
+  it('keeps the Result as the value', () => {
+    expect(Result.try(() => ok(1))).toEqual(ok(ok(1)));
+    expect(Result.try(() => err('failed'))).toEqual(ok(err('failed')));
   });
 
-  it('flattens an AsyncResult', async () => {
-    expect(await Result.try(() => err('failed').toAsync())).toEqual(err('failed'));
+  it('waits for an AsyncResult and keeps the Result as the value', async () => {
+    expect(await Result.try(() => err('failed').toAsync())).toEqual(ok(err('failed')));
+  });
+
+  it('chains the Result with flatMap', () => {
+    expect(Result.try(() => err('failed')).flatMap((inner) => inner)).toEqual(err('failed'));
   });
 
   it('keeps an Optional as the value', () => {
@@ -177,7 +181,7 @@ describe('Result.try with a function that returns a Result', () => {
     const cause = new Error('boom');
     const onThrow = vi.fn<() => string>(() => 'thrown');
 
-    expect(Result.try(() => defect(cause), onThrow)).toEqual(defect(cause));
+    expect(Result.try(() => defect(cause), onThrow)).toEqual(ok(defect(cause)));
     expect(onThrow).not.toHaveBeenCalled();
   });
 });
@@ -247,19 +251,23 @@ describe('Result.fromPromise', () => {
     expect(await Result.fromPromise(rejecting)).toEqual(defect(cause));
   });
 
-  it('flattens a promise of a Result', async () => {
-    expect(await Result.fromPromise(Promise.resolve(ok(1)))).toEqual(ok(1));
-    expect(await Result.fromPromise(Promise.resolve(err('failed')))).toEqual(err('failed'));
+  it('keeps the Result a promise resolves to as the value', async () => {
+    expect(await Result.fromPromise(Promise.resolve(ok(1)))).toEqual(ok(ok(1)));
+    expect(await Result.fromPromise(Promise.resolve(err('failed')))).toEqual(ok(err('failed')));
   });
 
-  it('flattens an AsyncResult', async () => {
-    expect(await Result.fromPromise(err('failed').toAsync())).toEqual(err('failed'));
+  it('keeps the Result of an AsyncResult as the value', async () => {
+    expect(await Result.fromPromise(err('failed').toAsync())).toEqual(ok(err('failed')));
+  });
+
+  it('chains a promise of a Result with flatMap', async () => {
+    expect(await Result.fromPromise(Promise.resolve(err('failed'))).flatMap((inner) => inner)).toEqual(err('failed'));
   });
 
   it('does not pass a Defect the promise resolved to to onReject', async () => {
     const onReject = vi.fn<() => string>(() => 'rejected');
 
-    expect(await Result.fromPromise(Promise.resolve(defect(cause)), onReject)).toEqual(defect(cause));
+    expect(await Result.fromPromise(Promise.resolve(defect(cause)), onReject)).toEqual(ok(defect(cause)));
     expect(onReject).not.toHaveBeenCalled();
   });
 
@@ -1160,9 +1168,9 @@ describe('Optionals as input', () => {
     expect(onNullish).not.toHaveBeenCalled();
   });
 
-  it('fromNullable keeps null inside a Some, and gives an Err for some(undefined)', () => {
+  it('fromNullable keeps null and undefined inside a Some', () => {
     expect(Result.fromNullable(some(null), () => 'missing')).toEqual(ok(null));
-    expect(Result.fromNullable(some(undefined), () => 'missing')).toEqual(err('missing'));
+    expect(Result.fromNullable(some(undefined), () => 'missing')).toEqual(ok(undefined));
   });
 
   it('fromNullable calls onNullish for None', () => {
@@ -1215,5 +1223,57 @@ describe('Optionals as input', () => {
     expect(buckets.ok).toEqual([1]);
     expect(buckets.err).toHaveLength(1);
     expect(buckets.err[0]).toBeInstanceOf(NoneError);
+  });
+});
+
+describe('laws for the statics', () => {
+  const samples = getSamples(buildValueArbitrary(), {
+    count: DEFAULT_SAMPLE_COUNT,
+    seed: DEFAULT_SEED,
+  });
+  const transforms: readonly ((value: unknown) => unknown)[] = [
+    (value) => [value],
+    (value) => ok(value),
+    (value) => err(value),
+    (value) => defect(value),
+    (value) => some(value),
+    () => none,
+    () => undefined,
+  ];
+
+  it('agrees try with map on an Ok', () => {
+    for (const sample of samples) {
+      for (const transform of transforms) {
+        expect(Result.try(() => transform(sample))).toEqual(ok(sample).map(transform));
+      }
+    }
+  });
+
+  it('agrees fromPromise with map on an Ok', async () => {
+    for (const sample of samples) {
+      for (const transform of transforms) {
+        const direct = await Result.fromPromise(Promise.resolve(sample).then(transform));
+        const mapped = await Result.fromPromise(Promise.resolve(sample)).map(transform);
+
+        expect(direct).toEqual(mapped);
+      }
+    }
+  });
+
+  it('agrees all with zip for two members', () => {
+    const members: readonly UnknownResult[] = [
+      ok('first'),
+      err('first'),
+      defect('first'),
+    ];
+
+    for (const first of members) {
+      for (const second of members) {
+        expect(Result.all([
+          first,
+          second,
+        ])).toEqual(first.zip(second));
+      }
+    }
   });
 });

@@ -8,6 +8,7 @@ import {
 import { NoneError } from '#lonad/internal/none-error';
 import { UnwrapError } from '#lonad/internal/unwrap-error';
 import {
+  isOptional,
   none,
   some,
 } from '#lonad/optional/optional-core';
@@ -22,6 +23,8 @@ import {
   isResult,
   Ok,
   ok,
+  type ResultLike,
+  type SyncResult,
   type UnknownResult,
 } from '#lonad/result/result-core';
 import {
@@ -52,6 +55,24 @@ const SKIPPED_NOT_AN_ERR: UnknownResult[] = [
 const SKIPPED_NOT_A_DEFECT: UnknownResult[] = [
   ok(1),
   err('failed'),
+];
+const TRANSFORMS: readonly ((value: unknown) => unknown)[] = [
+  wrap,
+  describeValue,
+  (value) => ok(value),
+  (value) => err(value),
+  (value) => defect(value),
+  (value) => some(value),
+  () => none,
+  () => undefined,
+  () => null,
+];
+const OTHERS: readonly UnknownResult[] = [
+  ok('first'),
+  ok('second'),
+  err('first'),
+  err('second'),
+  defect('first'),
 ];
 
 const CHAIN_SPECS: ChainSpec[] = [
@@ -95,6 +116,14 @@ const CHAIN_SPECS: ChainSpec[] = [
     produce: () => 'ignored',
     invoke: (receiver, callback) => receiver.tap(callback),
   },
+  defineSpec<UnknownResult>({
+    name: 'flatTap',
+    active: ok(1),
+    skipped: SKIPPED_NOT_AN_OK,
+    expected: ok(1),
+    produce: () => ok('saved'),
+    invoke: (receiver, callback) => receiver.flatTap(callback),
+  }),
   {
     name: 'tapErr',
     active: err('failed'),
@@ -208,6 +237,14 @@ function describeValue(value: unknown): unknown {
   return {
     described: value,
   };
+}
+
+function describeKind(value: unknown): string {
+  if (isResult(value) || isOptional(value)) {
+    return value.kind;
+  }
+
+  return typeof value;
 }
 
 function chainOne(value: unknown): UnknownResult {
@@ -447,9 +484,9 @@ describe('chain methods', () => {
     });
   }
 
-  it('flattens a Result returned by map', async () => {
-    expect(ok(1).map(() => ok(2))).toEqual(ok(2));
-    expect(await ok(1).map(() => Promise.resolve(ok(2)))).toEqual(ok(2));
+  it('keeps a Result returned by map as the value', async () => {
+    expect(ok(1).map(() => ok(2))).toEqual(ok(ok(2)));
+    expect(await ok(1).map(() => Promise.resolve(ok(2)))).toEqual(ok(ok(2)));
   });
 
   it('passes the value of an Ok to map and the error of an Err to mapErr', () => {
@@ -482,15 +519,15 @@ describe('chain methods', () => {
   });
 });
 
-describe('flattening a returned Result', () => {
-  it('map gives the Err or Defect the callback returned', () => {
-    expect(ok(1).map(() => err('failed'))).toEqual(err('failed'));
-    expect(ok(1).map(() => defect(cause))).toEqual(defect(cause));
+describe('a callback that returns a Result', () => {
+  it('map keeps the Err or Defect the callback returned as the value', () => {
+    expect(ok(1).map(() => err('failed'))).toEqual(ok(err('failed')));
+    expect(ok(1).map(() => defect(cause))).toEqual(ok(defect(cause)));
   });
 
-  it('map waits for an AsyncResult and a promise of a Result', async () => {
-    expect(await ok(1).map(() => err('failed').toAsync())).toEqual(err('failed'));
-    expect(await ok(1).map(() => Promise.resolve(err('failed')))).toEqual(err('failed'));
+  it('map waits for an AsyncResult and a promise of a Result, and keeps the Result as the value', async () => {
+    expect(await ok(1).map(() => err('failed').toAsync())).toEqual(ok(err('failed')));
+    expect(await ok(1).map(() => Promise.resolve(err('failed')))).toEqual(ok(err('failed')));
   });
 
   it('map keeps an Optional as the value', () => {
@@ -500,47 +537,141 @@ describe('flattening a returned Result', () => {
     expect(result.unwrap()).toEqual(some(2));
   });
 
-  it('map on an AsyncResult flattens as well', async () => {
-    expect(await ok(1).toAsync().map(() => err('failed'))).toEqual(err('failed'));
+  it('map on an AsyncResult keeps the Result as the value as well', async () => {
+    expect(await ok(1).toAsync().map(() => err('failed'))).toEqual(ok(err('failed')));
   });
 
-  it('recover gives the Result the handler returned', async () => {
-    expect(err('missing').recover(() => ok(2))).toEqual(ok(2));
-    expect(err('missing').recover(() => err('still missing'))).toEqual(err('still missing'));
-    expect(await err('missing').recover(() => ok(2).toAsync())).toEqual(ok(2));
+  it('map in a generic helper keeps a nested Result', () => {
+    const nested = ok(ok(1)).map((value) => value);
+
+    expect(nested.unwrap().isOk()).toBe(true);
   });
 
-  it('recoverIf gives the Result the handler returned', () => {
+  it('recover keeps the Result the handler returned as the value', async () => {
+    expect(err('missing').recover(() => ok(2))).toEqual(ok(ok(2)));
+    expect(err('missing').recover(() => err('still missing'))).toEqual(ok(err('still missing')));
+    expect(await err('missing').recover(() => ok(2).toAsync())).toEqual(ok(ok(2)));
+  });
+
+  it('recoverIf keeps the Result the handler returned as the value', () => {
     const handled = err('missing').recoverIf((error) => error === 'missing', () => err('still missing'));
     const guarded = err<'missing' | 'other'>('missing').recoverIf((error): error is 'missing' => error === 'missing', () => ok(2));
 
-    expect(handled).toEqual(err('still missing'));
-    expect(guarded).toEqual(ok(2));
+    expect(handled).toEqual(ok(err('still missing')));
+    expect(guarded).toEqual(ok(ok(2)));
   });
 
-  it('recoverDefect gives the Result the handler returned', () => {
-    expect(defect(cause).recoverDefect(() => ok(2))).toEqual(ok(2));
-    expect(defect(cause).recoverDefect(() => err('crashed'))).toEqual(err('crashed'));
+  it('recoverDefect keeps the Result the handler returned as the value', () => {
+    expect(defect(cause).recoverDefect(() => ok(2))).toEqual(ok(ok(2)));
+    expect(defect(cause).recoverDefect(() => err('crashed'))).toEqual(ok(err('crashed')));
   });
 });
 
 describe('tap with an effect that returns a Result', () => {
-  it('keeps the value when the effect returns an Ok', () => {
+  it('ignores what the effect returned at runtime, for a caller without types', async () => {
+    const returnPendingErr = vi.fn<() => unknown>(() => err('not saved').toAsync());
+    const returnPromisedErr = vi.fn<() => unknown>(async () => Promise.resolve(err('not saved')));
+
     expect(ok(1).tap(() => ok('saved'))).toEqual(ok(1));
+    expect(ok(1).tap(() => err('not saved'))).toEqual(ok(1));
+    expect(ok(1).tap(() => defect(cause))).toEqual(ok(1));
+    expect(ok(1).tap(() => none)).toEqual(ok(1));
+    expect(await ok(1).tap(returnPendingErr).toAsync()).toEqual(ok(1));
+    expect(await ok(1).tap(returnPromisedErr).toAsync()).toEqual(ok(1));
   });
 
-  it('gives the Err or Defect the effect returned', () => {
-    expect(ok(1).tap(() => err('not saved'))).toEqual(err('not saved'));
-    expect(ok(1).tap(() => defect(cause))).toEqual(defect(cause));
+  it('keeps a nested Result in a generic helper', () => {
+    expect(ok(err('x')).tap((value) => value)).toEqual(ok(err('x')));
+  });
+});
+
+describe('flatten', () => {
+  it('continues with the Result an Ok holds and stays sync', () => {
+    const flattened = ok(ok(1)).flatten();
+
+    expect(flattened).not.toBeInstanceOf(PendingResult);
+    expect(flattened).toEqual(ok(1));
+    expect(ok(err('failed')).flatten()).toEqual(err('failed'));
+    expect(ok(defect(cause)).flatten()).toEqual(defect(cause));
+  });
+
+  it('converts an Optional', () => {
+    expect(ok(some(1)).flatten()).toEqual(ok(1));
+    expectNoneError(ok(none).flatten());
   });
 
   it('waits for an AsyncResult and a promise of a Result', async () => {
-    expect(await ok(1).tap(() => err('not saved').toAsync())).toEqual(err('not saved'));
-    expect(await ok(1).tap(() => Promise.resolve(ok('saved')))).toEqual(ok(1));
+    const pending = ok(err('failed').toAsync()).flatten();
+
+    expect(pending).toBeInstanceOf(PendingResult);
+    expect(await pending).toEqual(err('failed'));
+    expect(await ok(Promise.resolve(ok(1))).flatten()).toEqual(ok(1));
   });
 
-  it('keeps the value when the effect returns an Optional', () => {
-    expect(ok(1).tap(() => none)).toEqual(ok(1));
+  it('gives a Defect when the promise rejects or the value is not a Result', async () => {
+    expect(await ok(Promise.reject(cause)).flatten()).toEqual(defect(cause));
+    expect(Reflect.apply(Reflect.get(ok(1), 'flatten'), ok(1), [])).toEqual(defect(expect.any(TypeError)));
+  });
+
+  it('returns an Err and a Defect as they are', () => {
+    for (const receiver of SKIPPED_NOT_AN_OK) {
+      expect(receiver.map(() => ok(1)).flatten()).toBe(receiver);
+    }
+  });
+
+  it('runs on an AsyncResult', async () => {
+    expect(await ok(ok(1)).toAsync().flatten()).toEqual(ok(1));
+    expect(await ok(err('failed')).toAsync().flatten()).toEqual(err('failed'));
+  });
+});
+
+describe('flatTap', () => {
+  it('keeps the value when the step returns an Ok', () => {
+    const step = vi.fn<(value: number) => UnknownResult>(() => ok('saved'));
+
+    expect(ok(1).flatTap(step)).toEqual(ok(1));
+    expect(step).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it('gives the Err or Defect the step returned', () => {
+    expect(ok(1).flatTap(() => err('not saved'))).toEqual(err('not saved'));
+    expect(ok(1).flatTap(() => defect(cause))).toEqual(defect(cause));
+  });
+
+  it('converts an Optional', () => {
+    expect(ok(1).flatTap(() => some('found'))).toEqual(ok(1));
+    expectNoneError(ok(1).flatTap(() => none));
+  });
+
+  it('waits for an AsyncResult and a promise of a Result', async () => {
+    const pending = ok(1).flatTap(() => err('not saved').toAsync());
+
+    expect(pending).toBeInstanceOf(PendingResult);
+    expect(await pending).toEqual(err('not saved'));
+    expect(await ok(1).flatTap(async () => Promise.resolve(ok('saved')))).toEqual(ok(1));
+  });
+
+  it('gives a Defect when the step throws, rejects or returns something else than a Result', async () => {
+    expect(ok(1).flatTap(() => {
+      throw cause;
+    })).toEqual(defect(cause));
+    expect(await ok(1).flatTap(async () => Promise.reject(cause))).toEqual(defect(cause));
+    expect(ok(1).flatTap(returnNotAResult)).toEqual(defect(expect.any(TypeError)));
+  });
+
+  it('skips the step for an Err and a Defect', () => {
+    const step = vi.fn<() => UnknownResult>(() => ok(1));
+
+    for (const receiver of SKIPPED_NOT_AN_OK) {
+      expect(receiver.flatTap(step)).toBe(receiver);
+    }
+
+    expect(step).not.toHaveBeenCalled();
+  });
+
+  it('runs on an AsyncResult', async () => {
+    expect(await ok(1).toAsync().flatTap(() => err('not saved'))).toEqual(err('not saved'));
+    expect(await ok(1).toAsync().flatTap(() => ok('saved'))).toEqual(ok(1));
   });
 });
 
@@ -1021,6 +1152,13 @@ describe('laws', () => {
     err(sample),
     defect(sample),
   ]);
+  const nestedReceivers: SyncResult<ResultLike>[] = samples.flatMap((sample) => [
+    ok(ok(sample)),
+    ok(err(sample)),
+    ok(defect(sample)),
+    ok(some(sample)),
+    ok(none),
+  ]);
 
   it('satisfies functor identity for map', () => {
     for (const receiver of receivers) {
@@ -1053,6 +1191,132 @@ describe('laws', () => {
       const nested = receiver.flatMap((value) => chainOne(value).flatMap(chainTwo));
 
       expect(chained).toEqual(nested);
+    }
+  });
+
+  it('satisfies functor identity for map on a Result that holds a Result or an Optional', () => {
+    for (const receiver of nestedReceivers) {
+      expect(receiver.map((value) => value)).toEqual(receiver);
+    }
+  });
+
+  it('satisfies functor composition for map with any callback', () => {
+    for (const receiver of receivers) {
+      for (const transform of TRANSFORMS) {
+        expect(receiver.map(transform).map(describeKind)).toEqual(receiver.map((value) => describeKind(transform(value))));
+      }
+    }
+  });
+
+  it('agrees map with flatMap and ok for any callback', () => {
+    for (const receiver of receivers) {
+      for (const transform of TRANSFORMS) {
+        expect(receiver.map(transform)).toEqual(receiver.flatMap((value) => ok(transform(value))));
+      }
+    }
+  });
+
+  it('satisfies bifunctor identity and composition for mapErr', () => {
+    for (const receiver of [
+      ...receivers,
+      ...nestedReceivers,
+    ]) {
+      expect(receiver.mapErr((error) => error)).toEqual(receiver);
+
+      for (const transform of TRANSFORMS) {
+        expect(receiver.mapErr(transform).mapErr(describeKind)).toEqual(receiver.mapErr((error) => describeKind(transform(error))));
+      }
+    }
+  });
+
+  it('commutes map and mapErr', () => {
+    for (const receiver of receivers) {
+      expect(receiver.map(wrap).mapErr(describeValue)).toEqual(receiver.mapErr(describeValue).map(wrap));
+    }
+  });
+
+  it('has err as left zero for flatMap', () => {
+    for (const sample of samples) {
+      expect(err(sample).flatMap(chainOne)).toEqual(err(sample));
+    }
+  });
+
+  it('satisfies the catch laws for orElse', () => {
+    for (const sample of samples) {
+      expect(err(sample).orElse(chainOne)).toEqual(chainOne(sample));
+    }
+
+    for (const receiver of receivers) {
+      const chained = receiver.orElse(chainOne).orElse(chainTwo);
+      const nested = receiver.orElse((error) => chainOne(error).orElse(chainTwo));
+
+      expect(receiver.orElse((error) => err(error))).toEqual(receiver);
+      expect(chained).toEqual(nested);
+    }
+  });
+
+  it('agrees recover with orElse and ok for any callback', () => {
+    for (const receiver of receivers) {
+      for (const transform of TRANSFORMS) {
+        expect(receiver.recover(transform)).toEqual(receiver.orElse((error) => ok(transform(error))));
+      }
+    }
+  });
+
+  it('keeps the Result for tap with any effect', () => {
+    for (const receiver of receivers) {
+      for (const transform of TRANSFORMS) {
+        expect(receiver.tap(transform)).toEqual(receiver);
+      }
+    }
+  });
+
+  it('agrees flatTap with flatMap that keeps the value', () => {
+    for (const receiver of receivers) {
+      for (const step of [
+        chainOne,
+        chainTwo,
+      ]) {
+        expect(receiver.flatTap(step)).toEqual(receiver.flatMap((value) => step(value).map(() => value)));
+      }
+    }
+  });
+
+  it('agrees flatten with flatMap of the identity', () => {
+    for (const receiver of nestedReceivers) {
+      expect(receiver.flatten()).toEqual(receiver.flatMap((value) => value));
+    }
+  });
+
+  it('agrees map and flatten with flatMap', () => {
+    for (const receiver of receivers) {
+      for (const step of [
+        chainOne,
+        chainTwo,
+      ]) {
+        expect(receiver.map(step).flatten()).toEqual(receiver.flatMap(step));
+      }
+    }
+  });
+
+  it('agrees zip with flatMap and map', () => {
+    for (const receiver of receivers) {
+      for (const other of OTHERS) {
+        expect(receiver.zip(other)).toEqual(receiver.flatMap((value) => other.map((otherValue) => [
+          value,
+          otherValue,
+        ])));
+      }
+    }
+  });
+
+  it('is associative for or', () => {
+    for (const first of OTHERS) {
+      for (const second of OTHERS) {
+        for (const third of OTHERS) {
+          expect(first.or(second).or(third)).toEqual(first.or(second.or(third)));
+        }
+      }
     }
   });
 });
@@ -1369,10 +1633,8 @@ describe('accepting an Optional', () => {
     expect(expectResult(some(null))).toEqual(ok(null));
   });
 
-  it('expectResult turns a Some of undefined into an Err of a NoneError', () => {
-    const result = expectResult(some(undefined));
-
-    expect(result.isErr() && result.error).toBeInstanceOf(NoneError);
+  it('expectResult turns a Some of undefined into an Ok of undefined', () => {
+    expect(expectResult(some(undefined))).toEqual(ok(undefined));
   });
 
   it('expectResult turns None into an Err of a NoneError', () => {

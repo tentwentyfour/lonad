@@ -844,6 +844,26 @@ describe('laws on AsyncResult', () => {
     }
   });
 
+  it('satisfies functor composition for map with a callback that returns a Result', async () => {
+    for (const receiver of RECEIVERS) {
+      const composed = await pend(receiver).map(chainOne).map(describeValue);
+      const direct = await pend(receiver).map((value) => describeValue(chainOne(value)));
+
+      expect(composed).toEqual(direct);
+    }
+  });
+
+  it('agrees flatTap with flatMap that keeps the value', async () => {
+    for (const [step] of callbackPairs) {
+      for (const receiver of RECEIVERS) {
+        const tapped = await pend(receiver).flatTap(step);
+        const kept = await pend(receiver).flatMap((value) => pend(ok(value)).flatMap(step).map(() => value));
+
+        expect(tapped).toEqual(kept);
+      }
+    }
+  });
+
   it('satisfies monad left identity for flatMap', async () => {
     for (const sample of samples) {
       expect(await pend(ok(sample)).flatMap(chainOne)).toEqual(chainOne(sample));

@@ -54,14 +54,14 @@ export {
  * Creates an Optional from the value of a Result.
  *
  * @param result - The Result. Await an `AsyncResult` first.
- * @returns A `Some` of the value of an `Ok`, or `None` for an `Err` and for an `Ok` of `undefined`.
+ * @returns A `Some` of the value of an `Ok`, or `None` for an `Err`.
  * @throws The cause of a `Defect`.
  * @throws {TypeError} When the Result is an `AsyncResult`.
  * @example
  * Optional.fromResult(parse(text)); // Optional<Config>
  * Optional.fromResult(await fetchUser(id)); // Optional<User>
  */
-export function fromResult<T>(result: SyncResult<T>): Optional<Defined<T>>;
+export function fromResult<T>(result: SyncResult<T>): Optional<T>;
 export function fromResult(result: SyncResult<unknown>): UnknownOptional {
   return expectOptional(result);
 }
@@ -165,7 +165,7 @@ export function values(optionals: readonly OptionalLike[]): unknown[] {
  * Converts what `Optional#toJSON` returned, for example after `JSON.parse`, back into an Optional.
  *
  * @param json - The kind, and the value of a `Some`.
- * @returns The Optional. A `Some` without a value comes back as `None`: `JSON.stringify` drops a value it cannot write, like a function or a symbol.
+ * @returns The Optional. A `Some` without a value comes back as a `Some` of `undefined`: `JSON.stringify` drops `undefined`, and a value it cannot write, like a function or a symbol.
  * @throws {TypeError} When the value is not a serialized Optional.
  * @example
  * Optional.fromJSON<User>(JSON.parse(text)); // Optional<User>

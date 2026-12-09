@@ -89,18 +89,17 @@ describe('Result.try', () => {
 });
 
 describe('Result.try with a function that returns a Result', () => {
-  it('flattens the Result', () => {
-    expectTypeOf(Result.try(() => coreErr('failed'))).toEqualTypeOf<SyncResult<never, 'failed'>>();
-    expectTypeOf(Result.try(() => asyncNumber)).toEqualTypeOf<AsyncResult<number, 'late'>>();
+  it('keeps the Result as the value', () => {
+    expectTypeOf(Result.try(() => coreErr('failed'))).toEqualTypeOf<SyncResult<SyncResult<never, 'failed'>, never>>();
+    expectTypeOf(Result.try(() => asyncNumber)).toEqualTypeOf<AsyncResult<SyncResult<number, 'late'>, never>>();
   });
 
-  it('adds the error of onThrow', () => {
-    expectTypeOf(Result.try(() => asyncNumber, () => 'thrown')).toEqualTypeOf<AsyncResult<number, 'late' | 'thrown'>>();
+  it('adds only the error of onThrow', () => {
+    expectTypeOf(Result.try(() => asyncNumber, () => 'thrown')).toEqualTypeOf<AsyncResult<SyncResult<number, 'late'>, 'thrown'>>();
   });
 
-  it('flattens a Result returned for some values and keeps the others', () => {
-    expectTypeOf(Result.try(() => resultOrText)).toEqualTypeOf<SyncResult<number | string, 'x'>>();
-    expectTypeOf(Result.try(() => resultOrText, () => 'thrown')).toEqualTypeOf<SyncResult<number | string, 'x' | 'thrown'>>();
+  it('keeps a Result returned for some values as the value', () => {
+    expectTypeOf(Result.try(() => resultOrText)).toEqualTypeOf<SyncResult<SyncResult<number, 'x'> | string, never>>();
   });
 });
 
@@ -130,9 +129,8 @@ describe('Result.fromPromise', () => {
     expectTypeOf(Result.fromPromise(thenable)).toEqualTypeOf<AsyncResult<string, never>>();
   });
 
-  it('flattens a Result the promise gives for some values and keeps the others', () => {
-    expectTypeOf(Result.fromPromise(Promise.resolve(resultOrText))).toEqualTypeOf<AsyncResult<number | string, 'x'>>();
-    expectTypeOf(Result.fromPromise(Promise.resolve(resultOrText), () => 'rejected')).toEqualTypeOf<AsyncResult<number | string, 'x' | 'rejected'>>();
+  it('keeps a Result the promise gives for some values as the value', () => {
+    expectTypeOf(Result.fromPromise(Promise.resolve(resultOrText))).toEqualTypeOf<AsyncResult<SyncResult<number, 'x'> | string, never>>();
   });
 
   it('awaiting it gives a Result', async () => {
@@ -152,13 +150,17 @@ describe('Result.fromPromise', () => {
 });
 
 describe('Result.fromPromise with a promise of a Result', () => {
-  it('flattens the Result', () => {
-    expectTypeOf(Result.fromPromise(promisedText)).toEqualTypeOf<AsyncResult<string, 'promised'>>();
-    expectTypeOf(Result.fromPromise(asyncNumber)).toEqualTypeOf<AsyncResult<number, 'late'>>();
+  it('keeps the Result as the value', () => {
+    expectTypeOf(Result.fromPromise(promisedText)).toEqualTypeOf<AsyncResult<SyncResult<string, 'promised'>, never>>();
+    expectTypeOf(Result.fromPromise(asyncNumber)).toEqualTypeOf<AsyncResult<SyncResult<number, 'late'>, never>>();
   });
 
-  it('adds the error of onReject', () => {
-    expectTypeOf(Result.fromPromise(promisedText, () => 'rejected')).toEqualTypeOf<AsyncResult<string, 'promised' | 'rejected'>>();
+  it('adds only the error of onReject', () => {
+    expectTypeOf(Result.fromPromise(promisedText, () => 'rejected')).toEqualTypeOf<AsyncResult<SyncResult<string, 'promised'>, 'rejected'>>();
+  });
+
+  it('flatMap chains the Result', () => {
+    expectTypeOf(Result.fromPromise(promisedText).flatMap((inner) => inner)).toEqualTypeOf<AsyncResult<string, 'promised'>>();
   });
 });
 

@@ -13,17 +13,17 @@ This version is a complete rewrite with breaking changes throughout. [MIGRATION.
 - Errors keep their literal types without `as const`. This works in `err`, and in every callback or argument that returns an error (`filter`, `mapErr`, `catchDefect`, `okOr`, `okOrElse` and the error functions of `try`, `fromPromise` and `fromNullable`).
 - A value or an error typed `any` becomes `unknown` inside a Result or an Optional. It has to be narrowed before it can be used.
 - A new `Defect` variant. If a callback throws or a promise rejects, the chain returns a `Defect` that holds the original cause. A Result chain never throws, and awaiting an `AsyncResult` never rejects.
-- New Result methods: `or`, `and`, `zip`, `orElse`, `recoverDefect`, `catchDefect`, `tapDefect`, `isErrAnd`, `unwrapErr`, `toJSON` and iteration.
+- New Result methods: `flatTap`, `flatten`, `or`, `and`, `zip`, `orElse`, `recoverDefect`, `catchDefect`, `tapDefect`, `isErrAnd`, `unwrapErr`, `toJSON` and iteration.
 - New Result statics: `Result.all` (for a tuple or a record), `Result.any`, `Result.validate`, `Result.partition` and `Result.fromJSON`. `Result.validate` returns all errors at once instead of the first one, by key for a record.
-- New Optional methods: `orElse`, `and`, `zip`, `xor`, `okOr`, `okOrElse`, `toNullable`, `toUndefined`, `toJSON` and iteration.
+- New Optional methods: `flatTap`, `flatten`, `orElse`, `and`, `zip`, `xor`, `okOr`, `okOrElse`, `toNullable`, `toUndefined`, `toJSON` and iteration.
 - New Optional static: `Optional.fromResult`. `Optional.all` now also takes a record.
 - Optional methods accept Results. An `Err` becomes `None`, and a `Defect` throws its cause.
 - `UnwrapError`, `NoneError` and `isNoneError`.
 - Named exports for `ok`, `err`, `some`, `none` and `from`.
 - `ok` takes the error type as an optional second type argument: `ok<number, 'not found'>(1)`.
 - A function that returns `ok` in one branch and `err` in another does not need a return type. Its return value can be chained, and the branches are combined into one Result.
-- `map`, `recover`, `recoverIf`, `recoverDefect`, `Result.try` and `Result.fromPromise` flatten a Result returned by their callback or promise. `map` on an Optional flattens a returned Optional in the same way.
-- `tap` on a Result no longer loses a failed side effect. If the side effect returns an `Err` or a `Defect`, the chain continues with it.
+- `Result` and `Optional` follow the monad laws, and lonad tests them. `map`, `recover`, `recoverIf`, `recoverDefect`, `Result.try` and `Result.fromPromise` keep a returned Result or Optional as the value. Only `flatMap`, `flatTap`, `flatten`, `orElse` and the other methods that take a Result continue with it.
+- `flatTap` runs a step that returns a Result, like a save, and keeps the value. If the step returns an `Err` or a `Defect`, the chain continues with it, so a failed save is never lost. `tap` ignores what its callback returns, and a callback that returns a Result is a type error (`ResultInTap`).
 - `match` keeps literal return types without `as const`.
 - A narrowed `Err` or `Defect` can be returned from a function with another value type. The same applies to a narrowed `Ok` with another error type, and to a narrowed `None` with another Optional type.
 - An `AsyncResult` can be awaited directly, and returns the `SyncResult`. It behaves like a promise, with `then`, `catch` and `finally`. It can be returned where a `Promise` of a `SyncResult` is expected, and `no-floating-promises` reports one that is never awaited.
@@ -36,7 +36,6 @@ This version is a complete rewrite with breaking changes throughout. [MIGRATION.
 - `Result.all`, `Result.any` and `Result.partition` keep the types of a `.then((value) => ok(value))` written directly inside the collection.
 - Two copies of lonad in one project recognize each other's values.
 - `filter` with a type guard to `any[]`, like `Array.isArray`, narrows to the arrays in the value type, or to `unknown[]`.
-- A callback that returns a plain value in one branch and a Result in another is typed correctly. The Result is flattened, and its error is added. This works in `map`, `tap`, `recover`, `recoverIf`, `recoverDefect`, `Result.try` and `Result.fromPromise`. The same applies to an Optional returned in `map` on an Optional.
 - `filter` and `reject` on a Result await an `onReject` that returns a promise, like every other error function.
 - `Result.all`, `Result.any`, `Optional.all` and `Optional.first` stop at the first member that decides the outcome, in member order. `Result.all` and `Result.any` no longer wait for the members after it, and a later rejection is ignored.
 - A Result chain that is sync or async depending on its callback shows as `Result<T, E>` in the editor, instead of a union of both kinds.
@@ -47,7 +46,7 @@ This version is a complete rewrite with breaking changes throughout. [MIGRATION.
 
 - Lonad is now ESM only and requires Node 22.12 or later. It is built with TypeScript 7.1.
 - `Aborted` has been replaced by `Defect`, which no longer counts as an error. `isErr()`, `tapErr` and the recovery methods skip it.
-- Only `undefined` is a missing value, and `null` is a value like any other. Whenever a value enters an Optional (`some`, `from`, `Optional.when`, `map`, `prop`), `undefined` results in `None` and `null` in `Some(null)`. `nullableMap` and `nullableProperty` become `map` and `prop`, which keep `null`.
+- Only `undefined` is a missing value, and `null` is a value like any other. `from`, `Optional.when` and `prop` return `None` for `undefined` and `Some(null)` for `null`. `some` and `map` keep every value. `nullableMap(fn)` becomes `flatMap((value) => from(fn(value)))`, and `nullableProperty` becomes `prop`. Both keep `null`.
 - The callback of `flatMap` must return a Result or an Optional.
 - `reject` on a Result requires an error, just like `filter`. On both Result and Optional, a type guard passed to `reject` removes its type from the value type.
 - The type guards are now methods: `isOk()`, `isErr()`, `isDefect()`, `isSome()` and `isNone()`.
@@ -61,7 +60,7 @@ This version is a complete rewrite with breaking changes throughout. [MIGRATION.
 - `Result.fromPromise` returns a `Defect` when the promise rejects, unless an error function is passed.
 - `Optional.or` only takes an Optional. For the function form, use `orElse`.
 - `Optional.when` takes a boolean condition. A function passed as the value is only called when the condition is `true`. Just like with `from`, `undefined` becomes `None`.
-- Renamed: `mapError` to `mapErr`, `tapError` to `tapErr`, `recoverWhen` to `recoverIf`, `get` to `unwrap`, `getOrElse` to `unwrapOr` / `unwrapOrElse`, `satisfies` to `isOkAnd` / `isSomeAnd`, `nullableMap` and `nullableProperty` to `map` and `prop`, `property` to `prop`, `fromNullable` to `from`, `Result.expect` to `Result.fromNullable`, `fromParsedJson` to `fromJSON`, `asynchronous` to `toAsync`, `Result.Ok` / `Error` to `Result.ok` / `err`, and `Optional.Some` / `None` to `Optional.some` / `none`.
+- Renamed: `mapError` to `mapErr`, `tapError` to `tapErr`, `recoverWhen` to `recoverIf`, `get` to `unwrap`, `getOrElse` to `unwrapOr` / `unwrapOrElse`, `satisfies` to `isOkAnd` / `isSomeAnd`, `nullableProperty` and `property` to `prop`, `fromNullable` to `from`, `Result.expect` to `Result.fromNullable`, `fromParsedJson` to `fromJSON`, `asynchronous` to `toAsync`, `Result.Ok` / `Error` to `Result.ok` / `err`, and `Optional.Some` / `None` to `Optional.some` / `none`.
 
 ### Removed
 

@@ -112,20 +112,20 @@ With this in place, recovering is safe again. `recover`, `recoverIf` and `orElse
 | 0.3 | 1.0 | What changed |
 |---|---|---|
 | `Result.expect(value)` | `Result.fromNullable(value, () => error)` | For `null` and `undefined`, it now returns an `Err` with your own error instead of an `Err` with `undefined`. As before, an Optional is unwrapped and a promise makes the Result async. A Result passed to it is now treated as a value. |
-| `Result.try(fn)` | `Result.try(fn, onThrow?)` | A throw returns a `Defect`, or an `Err` with the return value of `onThrow`. The return value of `fn` becomes an `Ok`, including `null` and `undefined`. A Result returned by `fn` is used as it is. An Optional is kept as the value, chain a `flatMap` if `None` should become an `Err`. |
+| `Result.try(fn)` | `Result.try(fn, onThrow?)` | A throw returns a `Defect`, or an `Err` with the return value of `onThrow`. The return value of `fn` becomes an `Ok`, including `null`, `undefined`, a Result and an Optional. Chain `flatten()` to continue with a returned Result, or `flatMap` with an Optional if `None` should become an `Err`. |
 | `Result.tryAsync(fn)` | `Result.try(fn).toAsync()` | `Result.try` already becomes async when `fn` returns a promise. |
-| `Result.fromPromise(promise)` | `Result.fromPromise(promise, onReject?)` | A rejection now returns a `Defect` instead of an `Err`, unless `onReject` is passed. |
+| `Result.fromPromise(promise)` | `Result.fromPromise(promise, onReject?)` | A rejection now returns a `Defect` instead of an `Err`, unless `onReject` is passed. A Result the promise resolves to is kept as the value. Chain `flatten()` to continue with it. |
 | `Result.when(condition, value, error)` | `condition ? ok(value) : err(error)` | Removed. |
 
 ### Methods
 
 | 0.3 | 1.0 | What changed |
 |---|---|---|
-| `map`, `transform` | `map` | The `transform` alias has been removed. If the callback returns a Result, that Result replaces the one `map` was called on. For such a callback, `map` and `flatMap` return the same. |
+| `map`, `transform` | `map` | The `transform` alias has been removed. As before, a Result returned by the callback becomes the value. Use `flatMap` for a callback that returns a Result. |
 | `flatMap` | `flatMap(fn, mapError?)` | The callback must return a Result, an Optional, or a promise of one. If your callback returned a plain value, use `map` instead, or `flatMap((value) => Result.fromNullable(fn(value), () => error))` if `null` should become an `Err`. The optional `mapError` replaces the error of the Result returned by the callback, and only that error. |
 | `expectMap(fn)` | `flatMap((value) => Result.fromNullable(fn(value), () => error))` | Removed. |
 | `mapError`, `tapError` | `mapErr`, `tapErr` | The callback now receives the typed error. |
-| `tap` | `tap` | If the callback returns an `Err` or a `Defect`, the chain continues with it. A failed side effect is no longer lost. Check your `tap` calls whose callback returns a Result, since an `Err` returned there now stops the chain. |
+| `tap` | `tap`, `flatTap` | As before, `tap` ignores what the callback returns. A callback that returns a Result is now a type error. For a step that returns a Result, like saving, use `flatTap`. If that step returns an `Err` or a `Defect`, the chain continues with it, and a failed save is no longer lost. |
 | `recover(fn)` | `recover(fn)` | Skips a `Defect`. |
 | `recoverWhen(predicate, fn)` | `recoverIf(predicate, fn)` | If the predicate is a type guard, the recovered errors are removed from `E`. |
 | `filter(predicate)` | `filter(predicate, (value) => error)` | The error is now required. |
@@ -141,10 +141,10 @@ With this in place, recovering is safe again. `recover`, `recoverIf` and `orElse
 | `match({ Ok, Error, Aborted })` | `match({ ok, err, defect })` | The keys are now lower-case, and all three handlers are required. |
 | `asynchronous()` | `toAsync()` | |
 | `toPromise()` | `await result` | An `AsyncResult` is a promise itself. It resolves to the `SyncResult`, and never rejects. Call `unwrap()` on it to get the value. |
-| `toOptional()` | `Optional.fromResult(result)` | A `Defect` throws its cause instead of returning `None`. `Ok(undefined)` returns `None`. An `AsyncResult` throws a `TypeError` and has to be awaited first. |
+| `toOptional()` | `Optional.fromResult(result)` | A `Defect` throws its cause instead of returning `None`. `Ok(undefined)` returns a `Some` holding `undefined`. An `AsyncResult` throws a `TypeError` and has to be awaited first. |
 | `isOk`, `isError`, `isAborted`, `isPending` | `isOk()`, `isErr()`, `isDefect()` | `isPending` has been removed. Await the Result instead. |
 
-New in 1.0 are `or`, `and`, `zip`, `orElse`, `isErrAnd`, `unwrapErr`, `tapDefect`, `recoverDefect`, `catchDefect`, `toJSON`, `Result.fromJSON`, `Result.all`, `Result.any`, `Result.validate`, `Result.partition` and iteration.
+New in 1.0 are `flatTap`, `flatten`, `or`, `and`, `zip`, `orElse`, `isErrAnd`, `unwrapErr`, `tapDefect`, `recoverDefect`, `catchDefect`, `toJSON`, `Result.fromJSON`, `Result.all`, `Result.any`, `Result.validate`, `Result.partition` and iteration.
 
 ### Async results
 
@@ -196,7 +196,7 @@ Just like in 0.3, an `Optional<T>` is always sync. It is either a `Some<T>` or `
 
 | 0.3 | 1.0 | What changed |
 |---|---|---|
-| `Optional.Some(value)`, `new Some(value)` | `some(value)` or `Optional.some(value)` | `some(undefined)` returns `None`, and `some(null)` returns a `Some` holding `null`. |
+| `Optional.Some(value)`, `new Some(value)` | `some(value)` or `Optional.some(value)` | As before, `some` keeps every value, `null` and `undefined` included. Use `from` for a value that can be missing. |
 | `Optional.None()`, `new None()` | `none` or `Optional.none` | `none` is now a frozen value, not a function. |
 | `Optional.fromNullable(value)` | `from(value)` or `Optional.from(value)` | Only `undefined` returns `None`. `null` is now kept as a value. An Optional passed to it is returned as it is. A promise throws a `TypeError` and has to be awaited first. |
 | `Optional.when(truthy, value)` | `Optional.when(condition, value)` or `Optional.when(condition, () => value)` | `condition` must be a `boolean`. Write `Boolean(value)` for a truthy check. A function is only called when the condition is `true`. Just like with `from`, `undefined` becomes `None`. |
@@ -206,18 +206,18 @@ Just like in 0.3, an `Optional<T>` is always sync. It is either a `Some<T>` or `
 
 ### Missing values
 
-In 0.3, `fromNullable`, `nullableMap` and `nullableProperty` treated `null` and `undefined` as missing values, and all other functions kept both as values. In 1.0, only `undefined` is a missing value. Whenever a value enters an Optional (`some`, `from`, `Optional.when`, a `map` callback, `prop`), `undefined` results in `None`, and `null` is kept as a value.
+In 0.3, `fromNullable`, `nullableMap` and `nullableProperty` treated `null` and `undefined` as missing values, and all other functions kept both as values. In 1.0, only `undefined` is a missing value. The functions that read a value that can be missing (`from`, `Optional.when` and `prop`) return `None` for `undefined`, and keep `null` as a value. `some` and `map` keep every value, just like in 0.3.
 
 Go through every place where `null` used to mean missing, for example a field of a JSON response, and turn it into `undefined` first: `from(response.deletedAt ?? undefined)`.
 
-> `map` now drops `undefined`, just like `nullableMap` did, but keeps `null`. `nullableMap` and `nullableProperty` become `map` and `prop`.
+> `nullableMap(fn)` becomes `flatMap((value) => from(fn(value)))`, and `nullableProperty(key)` becomes `prop(key)`. Both now keep `null`.
 
 ### Methods
 
 | 0.3 | 1.0 | What changed |
 |---|---|---|
-| `map`, `transform` | `map` | If the callback returns `undefined`, it returns `None`, but `null` is kept. A returned Optional replaces the one `map` was called on. Returning a promise throws a `TypeError`. In 0.3 it returned a `Some` holding the promise. |
-| `nullableMap` | `map` | `null` is kept as a value. |
+| `map`, `transform` | `map` | As before, whatever the callback returns becomes the value, `undefined` and an Optional included. Returning a promise throws a `TypeError`. In 0.3 it returned a `Some` holding the promise. |
+| `nullableMap(fn)` | `flatMap((value) => from(fn(value)))` | `null` is kept as a value. |
 | `flatMap` | `flatMap` | The callback must return an Optional or a Result. If your callback returned a plain value, use `map` instead. |
 | `property(key)`, `nullableProperty(key)` | `prop(key)` | An `undefined` property returns `None`, and `null` is kept as a value. |
 | `optionalProperty(key)` | `prop(key).unwrapOr(undefined)` | |
@@ -234,7 +234,7 @@ Go through every place where `null` used to mean missing, for example a field of
 | `match({ Some, None })` | `match({ some, none })` | The keys are now lower-case, and both handlers are required. |
 | `valuePresent`, `valueAbsent` | `isSome()`, `isNone()` | These are now methods, not properties. |
 
-New in 1.0 are `okOr`, `okOrElse`, `and`, `zip`, `xor`, `toNullable`, `toUndefined`, `toJSON`, `Optional.fromResult` and iteration.
+New in 1.0 are `flatTap`, `flatten`, `okOr`, `okOrElse`, `and`, `zip`, `xor`, `toNullable`, `toUndefined`, `toJSON`, `Optional.fromResult` and iteration.
 
 ### Throwing callbacks
 

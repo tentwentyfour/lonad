@@ -20,6 +20,7 @@ import { PendingResult } from '#lonad/result/async-result';
 import {
   defect,
   err,
+  isResult,
   ok,
 } from '#lonad/result/result-core';
 import {
@@ -38,6 +39,23 @@ function identity<T>(value: T): T {
 }
 
 const returnNothing = vi.fn<() => Optional<number>>();
+
+const TRANSFORMS: readonly ((value: unknown) => unknown)[] = [
+  wrap,
+  describeValue,
+  (value) => some(value),
+  () => none,
+  (value) => ok(value),
+  (value) => err(value),
+  () => undefined,
+  () => null,
+];
+const OTHERS: readonly Optional<unknown>[] = [
+  some('first'),
+  some('second'),
+  some(undefined),
+  none,
+];
 
 function callMethod(receiver: object, name: string, parameters: readonly unknown[]): unknown {
   const method: unknown = Reflect.get(receiver, name);
@@ -65,8 +83,9 @@ describe('some', () => {
     expect(Object.isFrozen(optional)).toBe(true);
   });
 
-  it('returns None for undefined', () => {
-    expect(some(undefined)).toBe(none);
+  it('keeps undefined as the value', () => {
+    expect(some(undefined).isSome()).toBe(true);
+    expect(some(undefined).unwrap()).toBeUndefined();
   });
 
   it.each([
@@ -185,9 +204,9 @@ describe('map', () => {
     expect(some(1).map(() => null)).toEqual(some(null));
   });
 
-  it('gives None for undefined and for a callback that returns nothing', () => {
-    expect(some(1).map(() => undefined)).toBe(none);
-    expect(some(1).map(() => {})).toBe(none);
+  it('keeps undefined and the result of a callback that returns nothing as the value', () => {
+    expect(some(1).map(() => undefined)).toEqual(some(undefined));
+    expect(some(1).map(() => {})).toEqual(some(undefined));
   });
 
   it.each([
@@ -208,9 +227,9 @@ describe('map', () => {
 });
 
 describe('map with a callback that returns an Optional', () => {
-  it('flattens the Optional', () => {
-    expect(some(1).map(() => some(2))).toEqual(some(2));
-    expect(some(1).map(() => none)).toBe(none);
+  it('keeps the Optional as the value', () => {
+    expect(some(1).map(() => some(2))).toEqual(some(some(2)));
+    expect(some(1).map(() => none)).toEqual(some(none));
   });
 
   it('keeps a Result as the value', () => {
@@ -293,6 +312,28 @@ describe('filter', () => {
 
     expect(none.filter(predicate)).toBe(none);
     expect(predicate).not.toHaveBeenCalled();
+  });
+});
+
+describe('flatten', () => {
+  it('continues with the Optional a Some holds', () => {
+    expect(some(some(1)).flatten()).toEqual(some(1));
+    expect(some(none).flatten()).toBe(none);
+    expect(some(some(undefined)).flatten()).toEqual(some(undefined));
+  });
+
+  it('converts a Result', () => {
+    expect(some(ok(1)).flatten()).toEqual(some(1));
+    expect(some(err('failed')).flatten()).toBe(none);
+    expect(() => some(defect(cause)).flatten()).toThrow(cause);
+  });
+
+  it('returns None as it is', () => {
+    expect(none.flatten()).toBe(none);
+  });
+
+  it('throws a TypeError when the value is neither an Optional nor a Result', () => {
+    expect(() => callMethod(some(1), 'flatten', [])).toThrow(TypeError);
   });
 });
 
@@ -449,8 +490,9 @@ describe('unwrapOr, unwrapOrElse, toNullable and toUndefined', () => {
     expect(some(null).toUndefined()).toBeNull();
   });
 
-  it('gives null for a Some of undefined', () => {
-    expect(some(undefined).toNullable()).toBeNull();
+  it('gives undefined for a Some of undefined', () => {
+    expect(some(undefined).toNullable()).toBeUndefined();
+    expect(some(undefined).unwrapOr(1)).toBeUndefined();
   });
 });
 
@@ -537,9 +579,15 @@ describe('zip', () => {
     ]));
   });
 
-  it('returns None for a Some of undefined', () => {
-    expect(some(undefined).zip(some(1))).toBe(none);
-    expect(some(1).zip(some(undefined))).toBe(none);
+  it('pairs a Some of undefined like any other value', () => {
+    expect(some(undefined).zip(some(1))).toEqual(some([
+      undefined,
+      1,
+    ]));
+    expect(some(1).zip(some(undefined))).toEqual(some([
+      1,
+      undefined,
+    ]));
   });
 
   it('returns None when the other is None', () => {
@@ -583,9 +631,9 @@ describe('xor', () => {
     expect(none.xor(some(null)).isSome()).toBe(true);
   });
 
-  it('treats a Some of undefined as None', () => {
-    expect(some(undefined).xor(none)).toBe(none);
-    expect(none.xor(some(undefined))).toBe(none);
+  it('treats a Some of undefined as a Some', () => {
+    expect(some(undefined).xor(none)).toEqual(some(undefined));
+    expect(none.xor(some(undefined))).toEqual(some(undefined));
   });
 
   it('throws a TypeError for a non-Optional other, also on None', () => {
@@ -615,9 +663,10 @@ describe('toJSON', () => {
     });
   });
 
-  it('describes a Some of undefined as None', () => {
-    expect(some(undefined).toJSON()).toEqual({
-      kind: 'none',
+  it('describes a Some of undefined as a Some', () => {
+    expect(some(undefined).toJSON()).toStrictEqual({
+      kind: 'some',
+      value: undefined,
     });
   });
 
@@ -625,7 +674,7 @@ describe('toJSON', () => {
     expect(JSON.stringify(some({ count: 1 }))).toBe('{"kind":"some","value":{"count":1}}');
     expect(JSON.stringify(none)).toBe('{"kind":"none"}');
     expect(JSON.stringify(some(null))).toBe('{"kind":"some","value":null}');
-    expect(JSON.stringify(some(undefined))).toBe('{"kind":"none"}');
+    expect(JSON.stringify(some(undefined))).toBe('{"kind":"some"}');
   });
 });
 
@@ -638,8 +687,8 @@ describe('iterator', () => {
     expect([...some(null)]).toEqual([null]);
   });
 
-  it('yields nothing for a Some of undefined', () => {
-    expect([...some(undefined)]).toEqual([]);
+  it('yields undefined for a Some of undefined', () => {
+    expect([...some(undefined)]).toEqual([undefined]);
   });
 
   it('yields nothing for None', () => {
@@ -671,8 +720,8 @@ describe('accepting a Result', () => {
     expect(some(1).flatMap(() => ok(null))).toEqual(some(null));
   });
 
-  it('flatMap turns an Ok of undefined into None', () => {
-    expect(some(1).flatMap(() => ok(undefined))).toBe(none);
+  it('flatMap turns an Ok of undefined into a Some of undefined', () => {
+    expect(some(1).flatMap(() => ok(undefined))).toEqual(some(undefined));
   });
 
   it('or and orElse take an Ok as the alternative, and turn an Err into None', () => {
@@ -835,6 +884,14 @@ function liftDescribed(value: unknown[]): Optional<object> {
     : some(describeValue(value[0]));
 }
 
+function describeKind(value: unknown): string {
+  if (isOptional(value) || isResult(value)) {
+    return value.kind;
+  }
+
+  return typeof value;
+}
+
 function buildReceivers(value: unknown): Optional<unknown>[] {
   return [
     some(value),
@@ -888,6 +945,120 @@ describe('laws', () => {
         const nested = receiver.flatMap((inner) => lift(inner).flatMap(liftDescribed));
 
         expect(chained).toEqual(nested);
+      }
+    }
+  });
+
+  it('preserves identity for map on an Optional that holds an Optional or a Result', () => {
+    for (const value of values) {
+      for (const receiver of [
+        some(some(value)),
+        some(none),
+        some(ok(value)),
+        some(err(value)),
+      ]) {
+        expect(receiver.map(identity)).toEqual(receiver);
+      }
+    }
+  });
+
+  it('composes for map with any callback', () => {
+    for (const value of values) {
+      for (const receiver of buildReceivers(value)) {
+        for (const transform of TRANSFORMS) {
+          expect(receiver.map(transform).map(describeKind)).toEqual(receiver.map((inner) => describeKind(transform(inner))));
+        }
+      }
+    }
+  });
+
+  it('agrees map with flatMap and some for any callback', () => {
+    for (const value of values) {
+      for (const receiver of buildReceivers(value)) {
+        for (const transform of TRANSFORMS) {
+          expect(receiver.map(transform)).toEqual(receiver.flatMap((inner) => some(transform(inner))));
+        }
+      }
+    }
+  });
+
+  it('has None as left and right zero for flatMap', () => {
+    for (const value of values) {
+      expect(none.flatMap(lift)).toBe(none);
+      expect(some(value).flatMap(() => none)).toBe(none);
+    }
+  });
+
+  it('keeps the Optional for tap with any effect', () => {
+    for (const value of values) {
+      for (const receiver of buildReceivers(value)) {
+        for (const transform of TRANSFORMS) {
+          expect(receiver.tap(transform)).toEqual(receiver);
+        }
+      }
+    }
+  });
+
+  it('agrees flatTap with flatMap that keeps the value', () => {
+    for (const value of values) {
+      for (const receiver of buildReceivers(value)) {
+        expect(receiver.flatTap(lift)).toEqual(receiver.flatMap((inner) => lift(inner).map(() => inner)));
+      }
+    }
+  });
+
+  it('satisfies the filter laws', () => {
+    for (const value of values) {
+      for (const receiver of buildReceivers(value)) {
+        const fused = receiver.filter((inner) => inner !== null && typeof inner !== 'string');
+
+        expect(receiver.filter(() => true)).toEqual(receiver);
+        expect(receiver.filter(() => false)).toBe(none);
+        expect(receiver.filter((inner) => inner !== null).filter((inner) => typeof inner !== 'string')).toEqual(fused);
+      }
+    }
+  });
+
+  it('has None as identity for or, and or is associative', () => {
+    for (const first of OTHERS) {
+      expect(none.or(first)).toEqual(first);
+      expect(first.or(none)).toEqual(first);
+
+      for (const second of OTHERS) {
+        for (const third of OTHERS) {
+          expect(first.or(second).or(third)).toEqual(first.or(second.or(third)));
+        }
+      }
+    }
+  });
+
+  it('agrees map and flatten with flatMap', () => {
+    for (const value of values) {
+      for (const receiver of buildReceivers(value)) {
+        expect(receiver.map(lift).flatten()).toEqual(receiver.flatMap(lift));
+      }
+    }
+  });
+
+  it('agrees zip with flatMap and map', () => {
+    for (const value of values) {
+      for (const receiver of buildReceivers(value)) {
+        for (const other of OTHERS) {
+          expect(receiver.zip(other)).toEqual(receiver.flatMap((inner) => other.map((otherValue) => [
+            inner,
+            otherValue,
+          ])));
+        }
+      }
+    }
+  });
+
+  it('commutes okOr with map', () => {
+    for (const value of values) {
+      for (const receiver of buildReceivers(value)) {
+        for (const transform of TRANSFORMS) {
+          expect(receiver.map(transform).okOr('missing')).toEqual(receiver.okOr('missing').map(transform));
+        }
       }
     }
   });

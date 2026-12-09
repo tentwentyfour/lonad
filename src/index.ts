@@ -51,6 +51,7 @@ export {
   type OkOf,
   type ResultJSON,
   type ResultLike,
+  type ResultInTap,
   type ResultMatcher,
   type SyncResult,
 } from '#lonad/result/result-core';
@@ -58,7 +59,7 @@ export {
 /**
  * A value that might be missing: a `Some` holding a value of type `T`, or `None`.
  *
- * @note `Some` can hold any value except `undefined`, which is missing everywhere and gives `None`. `null` is a value like any other. An Optional is always synchronous: for async work, await first or use a Result.
+ * @note `Some` can hold any value, `null` and `undefined` included. `from`, `Optional.when` and `prop` treat `undefined` as missing and give `None`. An Optional is always synchronous: for async work, await first or use a Result.
  * @example
  * function nameOf(user: Optional<User>): Optional<string> {
  *   return user.map((found) => found.name);

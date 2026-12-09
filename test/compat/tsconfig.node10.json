@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "node",
+    "paths": {
+      "lonad": ["./node_modules/lonad/dist/index"],
+      "#lonad/*": ["./node_modules/lonad/dist/*"]
+    }
+  },
+  "files": ["result.ts", "optional.ts"]
+}

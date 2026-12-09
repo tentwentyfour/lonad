@@ -22,7 +22,7 @@ If you are upgrading from 0.3, have a look at [MIGRATION.md](MIGRATION.md). All 
 - **Sync Optional** - An `Optional<T>` is always sync and can be read right away. For async code, use a `Result` instead.
 - **No crashes in a Result chain** - If a callback throws or rejects, the chain returns a `Defect` instead of throwing. A `Defect` is not an `Err`, which means a bug is never mistaken for an expected error.
 - **No `any`** - A value typed `any`, such as the return value of `JSON.parse`, becomes `unknown` inside a Result or an Optional. It has to be narrowed before it can be used.
-- **One rule for missing values** - `undefined` is always a missing value and results in `None`. `null` is a value like any other.
+- **One rule for missing values** - Whenever a value enters an Optional, `undefined` results in `None`. `null` is a value like any other.
 
 ## Table of Contents
 
@@ -158,7 +158,7 @@ This section is an overview of which method to use for which task. Each method i
 - Use the second argument of `flatMap` to give a single step its own error. It only replaces the error of that step.
 - Use `tap` instead of `map` for a side effect. It keeps the value, but if the side effect returns an `Err`, the chain continues with that `Err`.
 - Use `recover` to turn an error into a value, and `orElse` to try another operation that can fail as well.
-- `recover`, `recoverIf` and `orElse` never handle a `Defect`. A `Defect` is a bug and has to be handled explicitly with `recoverDefect` or `catchDefect`.
+- `recover`, `recoverIf`, `or` and `orElse` never handle a `Defect`. A `Defect` is a bug and has to be handled explicitly with `recoverDefect` or `catchDefect`.
 - In an async chain, `await` the end of the chain. This returns a `SyncResult`, which can be read right away.
 
 ## Result
@@ -321,7 +321,7 @@ const labelled = ok('21')
   .map((value) => value * 2); // SyncResult<number, 'not a number' | 'negative'>
 ```
 
-A Result never holds another Result, just like a promise never holds another promise. If a callback of `map`, `recover`, `recoverIf`, `recoverDefect` or `Result.try` returns a Result, that Result replaces the one the method was called on, and its error type is added. The same applies to a promise passed to `Result.fromPromise`.
+If a callback of `map`, `recover`, `recoverIf`, `recoverDefect` or `Result.try` returns a Result, the method returns that Result instead of wrapping it, just like `then` does with a promise. The same applies to a promise passed to `Result.fromPromise`.
 
 This also applies to `tap`. If the side effect returns an `Err`, the chain continues with that `Err`. This way a failed save is never lost.
 
@@ -432,11 +432,11 @@ function firstTag(id: string): SyncResult<string, 'not found'> {
 
 ### Defects
 
-Every callback passed to a Result method is wrapped in a `try/catch`, and every promise it returns is caught as well. If something throws or rejects, the method returns a `Defect` that holds the original error, including its stack. This means a Result chain never throws, and an `AsyncResult` never rejects.
+Every callback passed to a method that returns a Result is wrapped in a `try/catch`, and every promise it returns is caught as well. If something throws or rejects, the method returns a `Defect` that holds the original error, including its stack. This means a Result chain never throws, and awaiting an `AsyncResult` never rejects.
 
-> Methods that return a plain value instead of a Result (`match`, `unwrapOrElse`, `isOkAnd`, …) do not catch their callbacks.
+> Methods that return a plain value instead of a Result (`match`, `unwrapOrElse`, `isOkAnd`, …) do not catch their callbacks. `unwrap`, `unwrapErr` and `merge` throw the cause of a `Defect`. On an `AsyncResult`, their promise rejects instead.
 
-A `Defect` is passed through `map`, `flatMap`, `mapErr`, `tapErr`, `recover`, `recoverIf`, `or` and `orElse` unchanged. To handle it, use `tapDefect` (for example to log it), `recoverDefect`, `catchDefect`, or the `defect` handler of `match`.
+A `Defect` is passed through unchanged by every method that does not handle it, such as `map`, `flatMap`, `filter`, `tap`, `mapErr`, `tapErr`, `recover`, `recoverIf`, `or` and `orElse`. To handle it, use `tapDefect` (for example to log it), `recoverDefect`, `catchDefect`, or the `defect` handler of `match`.
 
 `Result.try` and `Result.fromPromise` also return a `Defect`, unless a function is passed that turns the cause into a typed error.
 
@@ -525,11 +525,11 @@ If a step must not crash, convert the Optional to a Result with `okOr` or `okOrE
 
 ### Promises in an Optional
 
-An `Optional` is always sync, which means it cannot hold a promise. Passing a promise to `from` or `Optional.when`, or returning one from a callback, throws a `TypeError`. The same applies to `async` callbacks, even if the Optional is `None`.
+An `Optional` is always sync, which means it cannot hold a promise. Passing a promise to `from` or `Optional.when`, or returning one from the callback of a method like `map`, `flatMap` or `filter`, throws a `TypeError`. The same applies to `async` callbacks of these methods, even if the Optional is `None`.
 
-Most of these cases are already caught by TypeScript. `map`, `tap`, `prop`, `from` and `Optional.when` return a `PromiseInOptional` instead of an `Optional`, which has no methods. All other methods do not accept a promise at all.
+Most of these cases are already caught by TypeScript. `map`, `tap`, `prop`, `from` and `Optional.when` return a `PromiseInOptional` instead of an `Optional`, which has no methods. The other methods that return an Optional do not accept a promise at all.
 
-> `some(value)` is the exception. It wraps any value, including a promise.
+> `some(value)` is the exception. It wraps any value, including a promise. The methods that turn an Optional into something else, like `unwrapOr`, `match` or `okOrElse`, accept a promise as well.
 
 To use the value of a promise, `await` it first:
 
@@ -564,7 +564,7 @@ const city = from(user.address)
 
 ## Async chains
 
-A Result chain stays sync until one of its callbacks returns a promise, or until a promise is passed as an argument. From that point on, the chain is an `AsyncResult`, which has the same methods.
+A Result chain stays sync until one of its callbacks returns a promise, or until a promise is passed as an argument. From that point on, the chain is an `AsyncResult`, which has the same chaining methods.
 
 > This only applies to `Result`. An `Optional` is always sync, see [Promises in an Optional](#promises-in-an-optional).
 
@@ -668,11 +668,11 @@ A sync Result can be awaited as well. `await ok(1)` returns an equal `Ok`. This 
 
 An `AsyncResult` behaves like a promise, with `then`, `catch` and `finally`. It is not an instance of `Promise` though, so `instanceof Promise` returns `false`. It can be returned from a function that is declared to return a `Promise<SyncResult<T, E>>`, and your linter will warn you if one is never awaited.
 
-An `AsyncResult` never rejects.
+Awaiting an `AsyncResult` never rejects. It returns a `SyncResult`, which is a `Defect` if something threw or rejected. Only the promises returned by the methods that return a plain value can reject. They reject whenever the same method on the `SyncResult` would throw, for example `unwrap` for an `Err` or a `Defect`, or `match` with a handler that throws.
 
 `toAsync()` turns a `SyncResult` into an `AsyncResult`.
 
-> A skipped callback that returns a promise without being `async` keeps the chain sync, even though its type is async. Always `await` the end of such a chain instead of calling `then` on it, see [Use async functions for async callbacks](#use-async-functions-for-async-callbacks).
+> A skipped callback that returns a promise without being `async` keeps the chain sync, even though its type is async. Always `await` such a chain before calling `unwrap`, `unwrapOr`, `catch` or `finally` on it, see [Use async functions for async callbacks](#use-async-functions-for-async-callbacks).
 
 ## Result and Optional together
 
@@ -680,7 +680,7 @@ Wherever a method expects a Result, an Optional can be passed as well, and the o
 
 | Passed to | `Some(value)` | `None` | `Ok(value)` | `Err` | `Defect` |
 |---|---|---|---|---|---|
-| A Result method (`flatMap`, `or`, `orElse`, `and`, `zip`, `Result.all`, `any`, `partition`) | `Ok(value)` | `Err(new NoneError())` | | | |
+| A Result method (`flatMap`, `or`, `orElse`, `and`, `zip`, `Result.all`, `any`, `validate`, `partition`) | `Ok(value)` | `Err(new NoneError())` | | | |
 | An Optional method (`flatMap`, `or`, `orElse`, `and`, `zip`, `xor`, `Optional.all`, `first`, `values`) and `Optional.fromResult` | | | `Some(value)` | `None` | throws its cause |
 
 A `Some` never holds `undefined`, so an `Ok(undefined)`, like the one returned by `ok()`, becomes `None`.
@@ -705,11 +705,11 @@ To convert explicitly, use:
 - `Optional.fromResult(result)`, which returns an Optional. An `AsyncResult` has to be awaited first.
 - `Result.fromNullable(optional, onNullish)`, which returns a Result with your own error for `None`.
 
-Functions that wrap a value never unwrap one. `ok(some(1))`, `some(ok(1))` and `ok(1).map(() => some(2))` all keep the inner value as it is.
+`ok` and `some` never unwrap a value of the other type. `ok(some(1))` and `some(ok(1))` keep the inner value as it is. The same applies to `ok(1).map(() => some(2))`.
 
 ## Collections
 
-The functions below take a tuple, an array or, for `all` and `any`, a record. For the Result functions, the members can be sync values, async values or promises. If any member is still pending, the result is async. The Optional functions only accept sync values and throw a `TypeError` for a promise.
+The functions below take a tuple, an array or, for `Result.all`, `Result.any`, `Result.validate` and `Optional.all`, a record. For the Result functions, the members can be sync values, async values or promises. If any member is still pending, the result is async. The Optional functions only accept sync values and throw a `TypeError` for a promise.
 
 The members are checked in order, and the first member that decides the outcome ends the check:
 
@@ -811,13 +811,18 @@ Optional.isOptional(ok(1)); // false
 | `AsyncResult<T, E>` | A Result that is still pending. |
 | `Optional<T>`, `Some`, `None` | An Optional and its two variants. |
 | `PromiseInOptional` | The type returned by `map`, `tap`, `prop`, `from` and `Optional.when` when they receive a promise. It has no methods, so any use of it is a type error. |
-| `OkOf<R>`, `ErrOf<R>`, `ValueOf<O>` | The value or error type of a Result or an Optional. `OkOf` and `ErrOf` also accept an `AsyncResult` or a promise. |
+| `OkOf<R>`, `ErrOf<R>`, `ValueOf<O>` | The value or error type of a Result or an Optional. All three also accept an `AsyncResult` or a promise. |
 | `ResultLike`, `OptionalLike` | All types that the chaining methods accept. |
 | `LiftResult`, `ModeResult` | The return types of the Result methods, which are either sync or async. |
-| `Defined<T>` | `T` without `undefined`. This is the type that a `Some` holds. |
+| `Defined<T>` | `T` without `undefined` and `void`. This is the type that a `Some` holds. |
 | `PresentValue<T>` | `T` without `undefined`, with an Optional unwrapped. This is the type that `from` keeps. |
 | `AllOk<R>`, `AllErr<R>`, `ValidateErr<R>` | The values returned by `Result.all`, the errors returned by `Result.any`, and the errors returned by `Result.validate`, for a collection `R`. |
-| `ResultJSON<T, E>`, `OptionalJSON<T>`, `ErrorJSON` | The objects returned by `toJSON`. |
+| `AllValues<O>` | The values returned by `Optional.all`, for a collection `O`. |
+| `ResultCollection`, `OptionalCollection` | The collections that `Result.all`, `Result.any`, `Result.validate` and `Optional.all` take. |
+| `ResultPartition<T, E>` | The object returned by `Result.partition`. |
+| `ResultMatcher`, `OptionalMatcher` | The handlers passed to `match`. |
+| `ResultJSON<T, E>`, `OptionalJSON<T>` | The objects returned by `toJSON`. |
+| `ErrorJSON` | An `Error` inside a `ResultJSON`. |
 | `UnwrapError`, `NoneError`, `isNoneError` | The errors that lonad throws or creates, and the type guard for `NoneError`. |
 
 ## License

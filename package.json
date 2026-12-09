@@ -31,6 +31,7 @@
     "build": "npm run clean && tsc -p tsconfig.build.json",
     "test:compat": "npm ci --prefix test/compat --no-audit --no-fund && npm run check --prefix test/compat",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run test:compat",
+    "prepare": "npm run build",
     "prepublishOnly": "npm run check"
   },
   "keywords": [
